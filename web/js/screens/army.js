@@ -1,4 +1,4 @@
-// Army management: train, disband and level up units (Gold), drills (bosses) and abilities (Might).
+// Army management: train, disband and level up units, drills (bosses) and abilities.
 import { armyPower } from "/shared/battle.js";
 import { COUNTERS, DRILLS, UNITS, UNIT_KEYS, drillBonus, unitMult } from "/shared/rules.js";
 import { api } from "../api.js";
@@ -34,7 +34,7 @@ export function openArmy(G) {
     `
     <h2>Army</h2>
     <p class="sub">Your army fights your attacks and, frozen at the moment you enter, defends you inside each bounty. Units that fall in an attack are gone, so keep training.</p>
-    <div class="row spread"><b style="font:400 22px var(--display)">Housing ${d.housing}/${d.capacity}</b><span class="note">${icon("coin", 2)} ${fmt(m.gold)} gold · power ${armyPower(m.army, m.unitLevels)}</span></div>
+    <div class="row spread"><b style="font:400 22px var(--display)">Housing ${d.housing}/${d.capacity}</b><span class="note">${icon("crystal", 2)} ${fmt(m.crystals)} Crystals · power ${armyPower(m.army, m.unitLevels)}</span></div>
     <div class="capbar"><i style="width:${Math.min(100, (d.housing / d.capacity) * 100)}%"></i></div>
     <div class="row" style="margin:8px 0"><button class="btn btn-gold" id="open-formation">Formation &amp; orders</button><span class="note">${m.formation?.manual ? "Hand-placed formation" : `Preset: ${esc(m.formation?.preset ?? "shieldwall")}`} · order ${esc(m.formation?.order ?? "hold")}</span></div>
     ${abilityPanel(m)}
@@ -92,11 +92,11 @@ function unitCard(G, k) {
       locked
         ? `<span class="note">Unlocks at Barracks level ${u.unlock}.</span>`
         : `<div class="row">
-      <button class="btn btn-go btn-small" data-act="train:${k}:1" ${room >= u.housing && m.gold >= u.cost ? "" : "disabled"}>Train<span class="cost">${u.cost}g</span></button>
-      <button class="btn btn-go btn-small" data-act="train:${k}:5" ${room >= u.housing * 5 && m.gold >= u.cost * 5 ? "" : "disabled"}>×5<span class="cost">${u.cost * 5}g</span></button>
+      <button class="btn btn-go btn-small" data-act="train:${k}:1" ${room >= u.housing && m.crystals >= u.cost ? "" : "disabled"}>Train<span class="cost">${u.cost}◆</span></button>
+      <button class="btn btn-go btn-small" data-act="train:${k}:5" ${room >= u.housing * 5 && m.crystals >= u.cost * 5 ? "" : "disabled"}>×5<span class="cost">${u.cost * 5}◆</span></button>
       <button class="btn btn-ghost btn-small" data-act="disband:${k}:1" ${n ? "" : "disabled"} title="Free up housing">−1</button>
     </div>
-    <div class="row"><button class="btn btn-blue btn-small" data-act="up:${k}" ${canUp && m.gold >= upCost ? "" : "disabled"}>Level up<span class="cost">${fmt(upCost)}g</span></button>${(m.inventory?.manuals?.[k] ?? 0) > 0 ? `<button class="btn btn-gold btn-small" data-act="manual:${k}" ${canUp ? "" : "disabled"} title="Use a training manual from your Bag">Manual<span class="cost">×${m.inventory.manuals[k]}</span></button>` : ""}${canUp ? "" : `<span class="note">Training Grounds cap: Lv ${m.buildings.training}</span>`}</div>`
+    <div class="row"><button class="btn btn-blue btn-small" data-act="up:${k}" ${canUp && m.crystals >= upCost ? "" : "disabled"}>Level up<span class="cost">${fmt(upCost)}◆</span></button>${(m.inventory?.manuals?.[k] ?? 0) > 0 ? `<button class="btn btn-gold btn-small" data-act="manual:${k}" ${canUp ? "" : "disabled"} title="Use a training manual from your Bag">Manual<span class="cost">×${m.inventory.manuals[k]}</span></button>` : ""}${canUp ? "" : `<span class="note">Training Grounds cap: Lv ${m.buildings.training}</span>`}</div>`
     }
   </div>`;
 }

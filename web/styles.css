@@ -407,6 +407,21 @@ input[type="password"] {
   width: 0;
   background: linear-gradient(var(--gold-l) 0 3px, var(--gold) 3px 8px, var(--gold-d) 8px);
 }
+.res.gold {
+  cursor: pointer;
+}
+.res.gold b {
+  color: var(--gold-l);
+  margin: 0 8px 0 6px;
+}
+.res-plus {
+  padding: 0 6px;
+  background: var(--gold);
+  color: var(--outline);
+}
+.res.crystal .bar i {
+  background: var(--crystal-l);
+}
 .res.crystal b {
   color: var(--crystal-l);
   min-width: 40px;
@@ -1583,11 +1598,6 @@ code {
   }
 }
 
-/* treasury */
-.res.usdc,
-.res.might {
-  cursor: pointer;
-}
 .testmoney {
   display: inline-block;
   margin-left: 4px;
@@ -1600,10 +1610,6 @@ code {
 }
 .rfact.gold b {
   color: var(--gold-d);
-}
-.res-row {
-  display: flex;
-  gap: 6px;
 }
 
 /* ── Odds charts, the odds board and the town crier ─────────────────── */
@@ -2111,7 +2117,7 @@ label.field select {
   }
 }
 
-/* ── Abilities (Might) ─────────────────────────────────────────────── */
+/* ── Abilities ─────────────────────────────────────────────── */
 .ab-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -2261,7 +2267,7 @@ label.field select {
   }
 }
 
-/* ── SOL vault ──────────────────────────────────────────────────────── */
+/* ── Gold shop ──────────────────────────────────────────────────────── */
 .vault-head {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -2278,24 +2284,6 @@ label.field select {
 }
 .fact.big b {
   font-size: 26px;
-}
-.hwm {
-  margin: 10px 0;
-  padding: 10px 12px;
-  background: var(--parch-d);
-  border: 2px solid var(--parch-dd);
-}
-.hwm-bar {
-  height: 14px;
-  margin: 6px 0;
-  background: var(--night-3);
-  border: 2px solid var(--outline);
-}
-.hwm-bar i {
-  display: block;
-  height: 100%;
-  background: repeating-linear-gradient(90deg, var(--gold) 0 10px, var(--gold-d) 10px 12px);
-  transition: width 0.6s steps(6);
 }
 .vault-cols {
   margin-top: 10px;

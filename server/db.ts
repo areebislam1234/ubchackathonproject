@@ -15,8 +15,8 @@ export type Player = {
   email?: string;
   createdAt: number;
   bot?: boolean;
-  gold: number;
-  crystals: number;
+  gold: number; // bought with a wallet or won from other players; only moveGold() changes it
+  crystals: number; // earned by playing, spent on every upgrade
   trophies: number;
   buildings: Record<string, number>;
   army: UnitMap;
@@ -42,13 +42,15 @@ export type Player = {
   intel?: IntelReport[]; // collected intelligence reports, kept forever
   dossiers?: { target: string; name: string; at: number; data: unknown }[]; // Warlord dossiers read with a Spyglass
   drills?: Drills;
-  // The yield economy (all money in integer micro-USDC). Optional: created on first use.
-  funds?: Funds;
-  might?: number; // upgrade currency, from converted realized yield
-  mastery?: Record<string, number>; // legacy Mastery ranks, refunded into Might at load and cleared
-  abilities?: { unlocked: string[]; loadout: string[] }; // class abilities bought with Might
-  fundClaims?: Record<string, { at: number; response: unknown }>; // money requestId → result (idempotency)
-  colosseum?: { duels: number; steelWins: number; foresightWins: number; mightWon: number; claims?: Record<string, { at: number; response: unknown }> };
+  goldLedger?: GoldEntry[];
+  goldOrders?: Record<string, GoldOrder>; // quotes waiting for payment, by nonce
+  bossCrystals?: { day: string; n: number }; // Crystals from bosses on that UTC day
+  // Deposits from the old SOL Vault (lamports) and USDC Treasury (micro-USDC): withdraw only
+  vault?: { lamports: number };
+  funds?: { cash: number; positions?: Record<string, { qty: number; cost: number }> };
+  legacyClaims?: Record<string, LegacyWithdrawal>; // requestId → withdrawal (idempotency)
+  abilities?: { unlocked: string[]; loadout: string[] }; // class abilities bought with Crystals
+  colosseum?: { duels: number; steelWins: number; foresightWins: number; goldWon: number; claims?: Record<string, { at: number; response: unknown }> };
   formation?: SavedFormation; // battle formation (also used to defend inside bounties)
 };
 
@@ -57,28 +59,20 @@ export type Formation = { slots: FormationSlot[]; order: string; preset?: string
 /** manual: the player placed troops by hand; otherwise the preset is re-applied to the current army. */
 export type SavedFormation = Formation & { manual: boolean };
 
-export type LedgerEntry = {
+/** One change to a player's Gold. */
+export type GoldEntry = {
   at: number;
-  kind: "deposit" | "buy" | "sell" | "convert" | "withdraw" | "withdraw-refund" | "dev-credit";
-  usdc: number; // micro-USDC moved (positive = into cash)
-  coin?: string;
-  qty?: number;
-  price?: number; // USD per coin at the fill
-  realized?: number; // micro-USDC realized by a sale
-  might?: number;
+  kind: "buy" | "entry" | "prize" | "bet" | "bet-won" | "duel" | "duel-won" | "refund" | "dev";
+  gold: number; // signed
+  ref?: string; // bounty or duel
+  lamports?: number;
+  usd?: number; // SOL price at the quote
   signature?: string;
-  status?: "pending" | "sent" | "confirmed" | "failed";
-  error?: string;
+  nonce?: string;
+  streamed?: boolean;
 };
-
-export type Funds = {
-  cash: number; // uninvested USDC in the game
-  principal: number; // net deposited: deposits minus withdrawals
-  positions: Record<string, { qty: number; cost: number }>; // cost basis in micro-USDC
-  realized: number; // lifetime realized profit and loss (can be negative)
-  converted: number; // realized profit already converted into Might
-  ledger: LedgerEntry[];
-};
+export type GoldOrder = { gold: number; lamports: number; usd: number; at: number; wallet: string; to: string };
+export type LegacyWithdrawal = { at: number; asset: "sol" | "usdc"; amount: number; status: "sending" | "sent" | "confirmed" | "failed" | "unknown"; signature?: string; error?: string };
 
 /** Minor army upgrades earned from bosses. */
 export type Drills = {
@@ -111,6 +105,7 @@ export type Entry = {
   boosts?: Record<string, number>; // damage bonuses (relics, drills), frozen at entry like the army
   vigor?: Record<string, number>; // HP bonuses (drills)
   formation?: Formation; // how this entrant defends, frozen at entry like the army
+  paid?: number; // Gold entry fee, for real players in Gold bounties
   botPlan?: number[]; // bots: times of their attacks
 };
 
@@ -150,13 +145,18 @@ export type Bounty = {
   entries: Record<string, Entry>;
   predictions: Record<string, Prediction>;
   results?: {
-    ranking: { playerId: string; name: string; bot: boolean; score: number; rank: number; gold: number; stakeCap: number; trophies: number }[];
+    ranking: { playerId: string; name: string; bot: boolean; score: number; rank: number; gold: number; crystals?: number; stakeCap: number; trophies: number }[];
     finalizedAt: number;
     hash: string;
     seal?: { signature?: string; status: "sending" | "sent" | "onchain" | "failed"; error?: string };
   };
   quote?: { bidBps: number | null; askBps: number | null; at: number };
   revealQuote?: { bidBps: number | null; askBps: number | null };
+  /** The entry fees: paid out to the top real players, or refunded when too few entered. */
+  pot?: { total: number; cut: number; refunded: boolean };
+  betsCloseAt?: number; // Gold bets are refused from here on
+  /** The Gold bets once settled. */
+  bets?: { pool: number; cut: number; refunded: boolean };
   /** "void": the market never settled on Gemini, so stakes were refunded */
   outcome?: "yes" | "no" | "void";
   resolvedAt?: number;
@@ -200,7 +200,7 @@ export type DuelSide = {
   call: { side: "yes" | "no"; confBps: number; priceBps: number; at: number; salt: string; commit: string };
   receipt?: Receipt;
   brier?: number;
-  payout?: number; // Might paid to this side (steel + foresight)
+  payout?: number; // Gold paid to this side (steel + foresight)
 };
 
 export type Duel = {
@@ -208,7 +208,7 @@ export type Duel = {
   createdAt: number;
   status: "open" | "fighting" | "fought" | "settled" | "cancelled";
   fightingSince?: number; // set while the chain decides the fight; a stale one is recovered
-  stake: number; // Might each side put up
+  stake: number; // Gold each side put up
   market: string;
   question: string;
   eventTitle: string;
@@ -220,8 +220,8 @@ export type Duel = {
   botAt?: number; // when a rival warlord steps in if no one has accepted
   battle?: string;
   steel?: { winner: string; pot: number; at: number };
-  foresight?: { winner: string | "split"; pot: number; outcome: "yes" | "no"; at: number };
-  burned?: number;
+  foresight?: { winner: string | "split"; pot: number; outcome: "yes" | "no" | "void"; at: number };
+  cut?: number; // the game's share of the pot
   hash?: string;
   seal?: Receipt;
   settledAt?: number;
@@ -240,6 +240,8 @@ export type DBShape = {
     refs: Record<string, { player: string; at: number }>; // Solana Pay reference key → player
     unclaimed: { signature: string; from: string; usdc: number; at: number }[]; // deposits no player could be matched to
   };
+  goldSigs?: Record<string, string>; // payment signature → player, so each is credited once
+  house?: { gold: number; sold?: number; ledger: { at: number; gold: number; ref: string }[] }; // the game's 5%, and all Gold ever sold
   usernames: Record<string, string>; // lower-case name → player id
   emails?: Record<string, string>; // legacy
   bounties: Record<string, Bounty>;
@@ -247,7 +249,7 @@ export type DBShape = {
   battles: Record<string, BattleRecord>;
   feed: FeedItem[];
   chain: { processed: Record<string, number>; holdings: Record<string, Record<string, number>>; events: ChainEvent[]; deliveries: number; network?: NetworkSample[] };
-  meta: { bountySeq: number; battleSeq: number; playerSeq: number; duelSeq?: number };
+  meta: { bountySeq: number; battleSeq: number; playerSeq: number; duelSeq?: number; economy?: number };
 };
 
 const empty = (): DBShape => ({

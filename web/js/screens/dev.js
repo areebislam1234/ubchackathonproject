@@ -55,13 +55,13 @@ function warlordTab(G) {
       <button class="btn btn-go btn-small" id="d-save">Set</button>
     </div>
     <div class="row" style="margin-top:8px">
-      <button class="btn btn-small btn-gold" data-add-gold="1000">+1,000 gold</button>
-      <button class="btn btn-small btn-gold" data-add-gold="10000">+10,000 gold</button>
+      <button class="btn btn-small btn-gold" data-add-gold="1000">+1,000 Gold</button>
+      <button class="btn btn-small btn-gold" data-add-gold="10000">+10,000 Gold</button>
       <button class="btn btn-small btn-crystal" data-add-crystals="100">+100 crystals</button>
       <button class="btn btn-small btn-crystal" data-add-crystals="1000">+1,000 crystals</button>
       <button class="btn btn-small btn-fight" id="d-max">Max everything</button>
     </div>
-    <p class="note">Gold above your Vault's capacity stays, but new income only fills up to the cap.</p>
+    <p class="note">Gold from this panel isn't bought: it's for testing only. Crystals above your Vault's capacity stay, but new income only fills up to the cap.</p>
     <h3>Fortress</h3>
     <table class="board"><tbody>${Object.entries(BUILDINGS)
       .filter(([k]) => k !== "trophy")
@@ -77,7 +77,7 @@ function warlordTab(G) {
     <p class="note">Granted badges mint to your wallet like earned ones.</p>
     <h3>Reset</h3>
     <button class="btn btn-small btn-fight" id="d-reset">${confirmReset ? "Click again to reset everything" : "Reset my progress"}</button>
-    <span class="note">Gold, crystals, trophies, fortress and army go back to a new warlord's. Your account, wallet and badges stay.</span>`;
+    <span class="note">Crystals, trophies, fortress and army go back to a new warlord's. Your account, Gold, wallet and badges stay.</span>`;
 }
 
 // ── World ─────────────────────────────────────────────────────────────
@@ -144,8 +144,6 @@ function bossesTab(G) {
       <button class="btn btn-small btn-go" id="d-loot">Fill the Bag: 30 materials, a manual per unit, 3 scrolls</button>
       <button class="btn btn-small btn-gold" id="d-relics">Grant every relic</button>
       <button class="btn btn-small btn-blue" id="d-cool">Reset all boss cooldowns</button>
-      <button class="btn btn-small btn-go" id="d-usdc">+100 test USDC (no chain transfer)</button>
-      <button class="btn btn-small btn-crystal" id="d-might">+500 Might</button>
       <button class="btn btn-small btn-gold" id="d-drills">+12 drill points, reset today's limit</button>
     </div>
     <h3>Intelligence</h3>
@@ -164,19 +162,18 @@ function arenaTab(G) {
   return `
     <h3>Colosseum</h3>
     <div class="row" style="flex-wrap:wrap">
-      <button class="btn btn-small btn-crystal" id="d-might1k">+1,000 Might</button>
       <button class="btn btn-small btn-fight" id="d-duelbot">A rival answers my open challenges now</button>
       <button class="btn btn-small btn-go" id="d-colo">Open the Colosseum</button>
     </div>
     <p class="note">Rivals also answer on their own after a short wait. Settle a fought duel's market from its card in My duels (mock Gemini only).</p>
-    <h3>SOL vault</h3>
+    <h3>SOL price and the Gold shop</h3>
     <div class="row" style="flex-wrap:wrap">
       <button class="btn btn-small btn-gold" data-solpct="5">SOL +5% (demo price)</button>
       <button class="btn btn-small btn-blue" data-solpct="-5">SOL −5%</button>
       <button class="btn btn-small btn-ghost" id="d-sol-live">Back to Gemini's live price</button>
-      <button class="btn btn-small btn-go" id="d-vault">Open the vault</button>
+      <button class="btn btn-small btn-go" id="d-shop">Open the Gold shop</button>
     </div>
-    <p class="note">A demo price replaces Gemini's live SOL/USD everywhere until you go back to live. Vaults are revalued at once, so a rise pays Might right away.</p>
+    <p class="note">A demo price replaces Gemini's live SOL/USD everywhere until you go back to live. It changes how much SOL Gold costs.</p>
     <h3>Odds and the town crier</h3>
     <div class="row" style="flex-wrap:wrap">
       <button class="btn btn-small btn-gold" data-shock="0.18">Jolt a random market up</button>
@@ -208,13 +205,12 @@ function wire(G, body) {
     await setPlayer(
       G,
       {
-        gold: 50000,
-        crystals: 2000,
+        crystals: 50000,
         buildings: { keep: 5, barracks: 5, training: 5, vault: 5, towers: 5 },
         unitLevels: Object.fromEntries(UNIT_KEYS.map((k) => [k, 5])),
         army: { infantry: 12, archer: 10, tank: 4, cavalry: 4, siege: 2 },
       },
-      "Maxed out: 50k gold, every building and unit at level 5.",
+      "Maxed out: 50k Crystals, every building and unit at level 5.",
     );
     rerender();
   });
@@ -292,16 +288,6 @@ function wire(G, body) {
     await setPlayer(G, { inventory: { materials: Object.fromEntries(MATERIAL_KEYS.map((k) => [k, (inv.materials[k] ?? 0) + 10])), manuals: Object.fromEntries(UNIT_KEYS.map((k) => [k, (inv.manuals[k] ?? 0) + 1])), scrolls: (inv.scrolls ?? 0) + 3 } }, "Bag filled.");
     rerender();
   });
-  on("#d-usdc", async () => {
-    await api("/api/dev/usdc", { body: { usdc: 100 } });
-    await G.refreshMe();
-    toast("100 test USDC added to your Treasury.", "good");
-  });
-  on("#d-might", async () => {
-    await api("/api/dev/usdc", { body: { might: (G.me.might ?? 0) + 500 } });
-    await G.refreshMe();
-    toast("+500 Might.", "good");
-  });
   on("#d-drills", async () => (await setPlayer(G, { drills: { pool: (G.me.drills?.pool ?? 0) + 12, resetToday: true } }, "12 drill points added; today's limit reset."), rerender()));
   on("#d-relics", async () => (await setPlayer(G, { inventory: { relics: RELIC_KEYS } }, "Every relic granted."), rerender()));
   on("#d-cool", async () => {
@@ -310,11 +296,6 @@ function wire(G, body) {
     toast("Every boss is back in its lair.", "good");
   });
   // arena & odds
-  on("#d-might1k", async () => {
-    await api("/api/dev/usdc", { body: { might: (G.me.might ?? 0) + 1000 } });
-    await G.refreshMe();
-    toast("+1,000 Might.", "good");
-  });
   on("#d-duelbot", async () => {
     const r = await api("/api/dev/duel-bot", { body: {} });
     toast(r.accepted ? `${r.accepted} challenge${r.accepted > 1 ? "s" : ""} answered. See My duels.` : "You have no open challenges.", r.accepted ? "good" : "");
@@ -331,7 +312,7 @@ function wire(G, body) {
     const r = await api("/api/dev/sol-price", { body: { live: true } });
     toast(r.price ? `Live SOL price: $${r.price.usd.toFixed(2)}` : "Back to live (no price reachable right now).", "good");
   });
-  on("#d-vault", async () => G.openVault());
+  on("#d-shop", async () => G.openGoldShop());
   each("[data-shock]", async (b) => {
     const r = await api("/api/dev/shock", { body: { delta: Number(b.dataset.shock) } });
     toast(r.crier ? `Jolted “${r.crier}”. The crier is shouting about it.` : `Jolted ${r.shocked}.`, "gold");

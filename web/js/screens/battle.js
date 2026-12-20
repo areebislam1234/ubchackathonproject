@@ -22,7 +22,7 @@ export const battleOpen = () => !$("battle").hidden;
 export function openBattle(G, rec, { loot = 0, onDone, doneLabel = "Back to the bounty", lootHtml = "", arena = false } = {}) {
   // battles fought with formations replay in the formation view
   if (rec.engine === 2) {
-    const extra = lootHtml || (loot ? `<p class="note">Looted ${loot} gold.</p>` : "");
+    const extra = lootHtml || (loot ? `<p class="note">Looted ${loot} Crystals.</p>` : "");
     return openBattle2(G, rec, { onDone, doneLabel, lootHtml: extra });
   }
   arenaView = arena ? { me: G.me?.id } : null;
@@ -265,7 +265,7 @@ function showResult(G, rec, loot, onDone, doneLabel = "Back to the bounty", loot
       <div class="fact"><b>${r.survival}%</b><span>Survived</span></div>
       <div class="fact"><b>+${fmt(r.score)}</b><span>Score</span></div>
     </div>
-    ${lootHtml || `<p class="note">${Math.round(r.destruction * 10)} for damage${win ? " + 300 win bonus" : ""} + ${Math.round(r.survival * 2)} for survivors${loot ? ` · looted ${loot} gold` : ""}.</p>`}
+    ${lootHtml || `<p class="note">${Math.round(r.destruction * 10)} for damage${win ? " + 300 win bonus" : ""} + ${Math.round(r.survival * 2)} for survivors${loot ? ` · looted ${loot} Crystals` : ""}.</p>`}
     <p class="note">${arenaView ? "Arena fights are to first blood: no units were lost." : lost ? `Fallen: ${esc(lost)}.` : "No losses."}</p>
     <button class="btn btn-gold btn-big" id="b-done">${esc(doneLabel)}</button>`;
   $("battle").append(card);

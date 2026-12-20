@@ -1,10 +1,11 @@
-// The Colosseum: 1v1 duels for Might on a live Gemini market.
+// The Colosseum: 1v1 duels for Gold on a live Gemini market.
 //
-// A warlord issues a challenge: an army, a stake of Might, and a call (YES/NO + confidence) on an
+// A warlord issues a challenge: an army, a stake of Gold, and a call (YES/NO + confidence) on an
 // open Gemini market. Another warlord accepts with their own army and call on the same market.
 // The armies fight at once in the deterministic battle simulator; the winner takes the steel half
 // of the pot. The foresight half waits for Gemini to settle the market and goes to the
-// better-calibrated call (lower Brier score). A tie splits it.
+// better-calibrated call (lower Brier score). A tie splits it. The game keeps 5% of each pot. Rival
+// warlords (bots) only answer duels with no stake.
 //
 // Odds receipts: each call is committed on Solana the moment it's made, as a memo holding a
 // SHA-256 of (duel, player, market, side, confidence, Gemini price, time, salt). The details stay
@@ -21,7 +22,7 @@ import { env, explorerTx } from "./config";
 import { db, feed, type BattleRecord, type Duel, type DuelSide, type Player, type Receipt } from "./db";
 import { oddsSeries, WINDOWS } from "./odds";
 import { attackFormation } from "./bounties";
-import { GameError, award, boostsOf, vigorOf } from "./players";
+import { GameError, award, boostsOf, houseIncome, moveGold, vigorOf } from "./players";
 import * as chain from "./chain/onchain";
 import { runBattle, stamp, verifyAgainstChain, type Decision } from "./chain/arbiter";
 
@@ -35,13 +36,13 @@ function reopen(d: Duel, why: string) {
   const r = d.rival;
   const rp = r ? db.data.players[r.playerId] : null;
   if (rp && !rp.bot && d.stake) {
-    rp.might = (rp.might ?? 0) + d.stake;
+    moveGold(rp, d.stake, "refund", { ref: d.id });
     chain.onRelease(potKeys(d)[1], rp, d.stake, 0, `duel:${d.id}:cancel`);
   }
   d.status = "open";
   d.rival = undefined;
   delete d.fightingSince;
-  if (r?.bot || !rp) d.botAt = now() + COLOSSEUM.botAcceptSec * 1000;
+  if (!d.stake && (r?.bot || !rp)) d.botAt = now() + COLOSSEUM.botAcceptSec * 1000;
   console.warn(`colosseum: ${d.id} reopened (${why})`);
   db.save();
   return true;
@@ -60,7 +61,7 @@ let postReceipt: ReceiptFn = () => {};
 export const onReceipt = (fn: ReceiptFn) => (postReceipt = fn);
 
 const duels = () => (db.data.duels ??= {});
-const stats = (p: Player) => (p.colosseum ??= { duels: 0, steelWins: 0, foresightWins: 0, mightWon: 0 });
+const stats = (p: Player) => (p.colosseum ??= { duels: 0, steelWins: 0, foresightWins: 0, goldWon: 0 });
 
 export const commitOf = (d: { id: string }, playerId: string, market: string, c: Omit<DuelSide["call"], "commit">) =>
   crypto.createHash("sha256").update(`${MEMO}|${d.id}|${playerId}|${market}|${c.side}|${c.confBps}|${c.priceBps}|${c.at}|${c.salt}`).digest("hex");
@@ -140,16 +141,16 @@ export async function issueChallenge(p: Player, body: any) {
   const units = pickUnits(p, body?.units);
   const call = pickCall(body?.side, body?.confBps);
   const stake = Math.max(0, Math.floor(Number(body?.stake) || 0));
-  if (stake > COLOSSEUM.maxStake) throw new GameError(`The most you can stake is ${COLOSSEUM.maxStake} Might.`);
-  if (stake > (p.might ?? 0)) throw new GameError(`You have ${p.might ?? 0} Might. Earn more from realized yield in the Treasury (T), or duel for glory with a stake of 0.`);
+  if (stake > COLOSSEUM.maxStake) throw new GameError(`The most you can stake is ${COLOSSEUM.maxStake} Gold.`);
+  if (stake > p.gold) throw new GameError(`You have ${p.gold} Gold. Buy more (T), or duel for glory with a stake of 0.`);
   const mineOpen = Object.values(duels()).filter((d) => d.status === "open" && d.challenger.playerId === p.id);
   if (mineOpen.length >= COLOSSEUM.openPerPlayer) throw new GameError(`You already have ${COLOSSEUM.openPerPlayer} open challenges. Cancel one or wait for a rival.`);
   const market = String(body?.market ?? "");
   const q = await liveQuote(market);
-  // re-check after the await: another request may have spent the Might meanwhile
+  // re-check after the await: another request may have spent the Gold meanwhile
   const again = remembered(p, rid);
   if (again.prev) return again.prev;
-  if (stake > (p.might ?? 0)) throw new GameError(`You have ${p.might ?? 0} Might.`);
+  if (stake > p.gold) throw new GameError(`You have ${p.gold} Gold.`);
 
   const seq = (db.data.meta.duelSeq = (db.data.meta.duelSeq ?? 0) + 1);
   const d: Duel = {
@@ -164,16 +165,16 @@ export async function issueChallenge(p: Player, body: any) {
     expiry: q.expiry,
     practice: env.geminiMode === "mock",
     challenger: null as unknown as DuelSide,
-    botAt: env.bots ? now() + COLOSSEUM.botAcceptSec * 1000 : undefined,
+    botAt: env.bots && !stake ? now() + COLOSSEUM.botAcceptSec * 1000 : undefined,
   };
   d.challenger = sideFor(d, p, units, call, sidePriceBps(call.side, q.bid, q.ask));
-  p.might = (p.might ?? 0) - stake; // held in escrow until the duel is fought or cancelled
+  moveGold(p, -stake, "duel", { ref: d.id }); // held in escrow until the duel is fought or cancelled
   chain.onStake(p, potKeys(d)[0], stake, `duel:${d.id}`);
   duels()[d.id] = d;
-  feed({ kind: "duel", text: `${p.name} laid down a Colosseum challenge: ${stake ? `${stake} Might` : "for glory"} on “${d.question}”`, duel: d.id, player: p.id });
+  feed({ kind: "duel", text: `${p.name} laid down a Colosseum challenge: ${stake ? `${stake} Gold` : "for glory"} on “${d.question}”`, duel: d.id, player: p.id });
   db.save();
   postReceipt(d.challenger.receipt!);
-  return remember(p, rid, { duel: duelView(d, p), might: p.might });
+  return remember(p, rid, { duel: duelView(d, p), gold: p.gold });
 }
 
 export async function acceptChallenge(p: Player, id: string, body: any) {
@@ -185,13 +186,13 @@ export async function acceptChallenge(p: Player, id: string, body: any) {
   if (d.status !== "open") throw new GameError("Someone already answered this challenge.");
   const units = pickUnits(p, body?.units);
   const call = pickCall(body?.side, body?.confBps);
-  if (d.stake > (p.might ?? 0)) throw new GameError(`This duel needs ${d.stake} Might and you have ${p.might ?? 0}.`);
+  if (d.stake > p.gold) throw new GameError(`This duel needs ${d.stake} Gold and you have ${p.gold}.`);
   const q = await liveQuote(d.market);
   const again = remembered(p, rid);
   if (again.prev) return again.prev;
   if (d.status !== "open") throw new GameError("Someone already answered this challenge.");
-  if (d.stake > (p.might ?? 0)) throw new GameError(`This duel needs ${d.stake} Might.`);
-  p.might = (p.might ?? 0) - d.stake;
+  if (d.stake > p.gold) throw new GameError(`This duel needs ${d.stake} Gold.`);
+  moveGold(p, -d.stake, "duel", { ref: d.id });
   chain.onStake(p, potKeys(d)[1], d.stake, `duel:${d.id}`);
   d.rival = sideFor(d, p, units, call, sidePriceBps(call.side, q.bid, q.ask));
   postReceipt(d.rival.receipt!);
@@ -204,7 +205,7 @@ export async function acceptChallenge(p: Player, id: string, body: any) {
       if (d.status !== "fighting" || d.rival?.playerId !== p.id) throw new GameError("This duel was reopened while Solana was deciding. Nothing was applied.");
       const rec = fight(d, dec);
       p.lastCombatAt = now();
-      return remember(p, rid, { duel: duelView(d, p), battle: rec, might: p.might });
+      return remember(p, rid, { duel: duelView(d, p), battle: rec, gold: p.gold });
     },
     {
       lockPlayer: p,
@@ -230,10 +231,10 @@ export function cancelChallenge(p: Player, id: string) {
   if (d.status === "fighting") throw new GameError("This duel is being decided on Solana right now. If it doesn't finish within 2 minutes you can cancel it.");
   if (d.status !== "open") throw new GameError("This duel has already been fought.");
   d.status = "cancelled";
-  p.might = (p.might ?? 0) + d.stake;
+  moveGold(p, d.stake, "refund", { ref: d.id });
   chain.onRelease(potKeys(d)[0], p, d.stake, 0, `duel:${d.id}:cancel`);
   db.save();
-  return { duel: duelView(d, p), might: p.might };
+  return { duel: duelView(d, p), gold: p.gold };
 }
 
 // ── The fight (steel) ─────────────────────────────────────────────────
@@ -275,11 +276,12 @@ function fight(d: Duel, dec?: Decision): BattleRecord {
   const loser = winner === a ? c : a;
   d.battle = rec.id;
   d.steel = { winner: winner.playerId, pot: split.steel, at: now() };
-  d.burned = split.burned;
+  d.cut = split.cut;
+  houseIncome(split.cut, d.id);
   d.status = "fought";
   winner.payout = (winner.payout ?? 0) + split.steel;
-  pay(winner.playerId, split.steel, "steel");
-  chain.releaseFromPot(potKeys(d), db.data.players[winner.playerId] ?? null, split.steel, split.burned, `duel:${d.id}:steel`);
+  pay(d, winner.playerId, split.steel, "steel");
+  chain.releaseFromPot(potKeys(d), db.data.players[winner.playerId] ?? null, split.steel, split.cut, `duel:${d.id}:steel`);
   chain.onBattle(rec, "duel");
   for (const s of [a, c]) {
     const pl = db.data.players[s.playerId];
@@ -287,44 +289,47 @@ function fight(d: Duel, dec?: Decision): BattleRecord {
   }
   const wp = db.data.players[winner.playerId];
   if (wp && !wp.bot) award(wp, "gladiator");
-  feed({ kind: "duel", text: `Colosseum: ${winner.name} defeated ${loser.name}${split.steel ? ` and took ${split.steel} Might` : ""}. The foresight half waits for Gemini.`, duel: d.id, player: winner.playerId });
+  feed({ kind: "duel", text: `Colosseum: ${winner.name} defeated ${loser.name}${split.steel ? ` and took ${split.steel} Gold` : ""}. The foresight half waits for Gemini.`, duel: d.id, player: winner.playerId });
   db.save();
   return rec;
 }
 
-function pay(playerId: string, might: number, kind: "steel" | "foresight") {
+function pay(d: Duel, playerId: string, gold: number, kind: "steel" | "foresight") {
   const pl = db.data.players[playerId];
-  if (!pl || pl.bot || might <= 0) return;
-  pl.might = (pl.might ?? 0) + might;
+  if (!pl || pl.bot || gold <= 0) return;
+  moveGold(pl, gold, "duel-won", { ref: d.id });
   const s = stats(pl);
-  s.mightWon += might;
+  s.goldWon += gold;
   if (kind === "steel") s.steelWins++;
   else s.foresightWins++;
 }
 
 // ── Settlement (foresight) ────────────────────────────────────────────
-export function settleDuel(d: Duel, outcome: "yes" | "no") {
+/** "void": the market never settled on Gemini, so the foresight half is split. */
+export function settleDuel(d: Duel, outcome: "yes" | "no" | "void") {
   if (d.status !== "fought" || !d.rival) return;
   const a = d.challenger;
   const b = d.rival;
-  a.brier = Math.round(brier(a.call.side, a.call.confBps, outcome) * 10000) / 10000;
-  b.brier = Math.round(brier(b.call.side, b.call.confBps, outcome) * 10000) / 10000;
+  if (outcome !== "void") {
+    a.brier = Math.round(brier(a.call.side, a.call.confBps, outcome) * 10000) / 10000;
+    b.brier = Math.round(brier(b.call.side, b.call.confBps, outcome) * 10000) / 10000;
+  }
   const pot = duelPot(d.stake).foresight;
   let winner: string;
-  if (a.brier === b.brier) {
+  if (outcome === "void" || a.brier === undefined || b.brier === undefined || a.brier === b.brier) {
     winner = "split";
     const half = Math.floor(pot / 2);
     a.payout = (a.payout ?? 0) + half;
     b.payout = (b.payout ?? 0) + (pot - half);
-    pay(a.playerId, half, "foresight");
-    pay(b.playerId, pot - half, "foresight");
+    pay(d, a.playerId, half, "foresight");
+    pay(d, b.playerId, pot - half, "foresight");
     chain.releaseFromPot(potKeys(d), db.data.players[a.playerId] ?? null, half, 0, `duel:${d.id}:foresight`);
     chain.releaseFromPot(potKeys(d), db.data.players[b.playerId] ?? null, pot - half, 0, `duel:${d.id}:foresight`);
   } else {
     const w = a.brier < b.brier ? a : b;
     winner = w.playerId;
     w.payout = (w.payout ?? 0) + pot;
-    pay(w.playerId, pot, "foresight");
+    pay(d, w.playerId, pot, "foresight");
     chain.releaseFromPot(potKeys(d), db.data.players[w.playerId] ?? null, pot, 0, `duel:${d.id}:foresight`);
   }
   d.foresight = { winner, pot, outcome, at: now() };
@@ -332,8 +337,8 @@ export function settleDuel(d: Duel, outcome: "yes" | "no") {
   d.settledAt = now();
   d.hash = resultHash(d);
   d.seal = { memo: `${MEMO}:duel:${d.id}:${d.hash}`, status: "sending" };
-  const who = winner === "split" ? "Both calls were equally good: the foresight half is split" : `${(winner === a.playerId ? a : b).name} made the better call and takes ${pot} Might`;
-  feed({ kind: "duel", text: `Colosseum ${d.id}: Gemini settled ${outcome.toUpperCase()}. ${who}.`, duel: d.id });
+  const who = outcome === "void" ? "The foresight half is split" : winner === "split" ? "Both calls were equally good: the foresight half is split" : `${(winner === a.playerId ? a : b).name} made the better call and takes ${pot} Gold`;
+  feed({ kind: "duel", text: `Colosseum ${d.id}: ${outcome === "void" ? "its market never settled on Gemini" : `Gemini settled ${outcome.toUpperCase()}`}. ${who}.`, duel: d.id });
   db.save();
   postReceipt(d.seal);
 }
@@ -351,6 +356,7 @@ export function resultHash(d: Duel) {
 // ── Rival warlords ────────────────────────────────────────────────────
 /** A bot steps in: an army close to the challenger's strength, and a call from its trading style. */
 function botAccept(d: Duel) {
+  if (d.stake) return false; // rivals have no Gold, so they never play for it
   const bots = Object.values(db.data.players).filter((p) => p.bot);
   if (!bots.length) return false;
   const bot = bots[Math.floor(rnd() * bots.length)];
@@ -413,6 +419,11 @@ export async function colosseumTick(force = false) {
     busy = false;
   }
 }
+/** A fought duel whose market should have settled long ago: its Gold must not stay locked forever. */
+function isStale(d: Duel) {
+  const expiry = d.expiry ? Date.parse(d.expiry) : NaN;
+  return Number.isFinite(expiry) ? now() - expiry > 3 * 86_400_000 : now() - (d.steel?.at ?? d.createdAt) > 30 * 86_400_000;
+}
 async function settleFought() {
   lastSettle = now();
   const fought = Object.values(duels()).filter((d) => d.status === "fought");
@@ -421,7 +432,8 @@ async function settleFought() {
   for (const [market, list] of byMarket) {
     try {
       const side = await gemini.settlement(market);
-      if (side) for (const d of list) settleDuel(d, side);
+      for (const d of list) if (side) settleDuel(d, side);
+        else if (isStale(d)) settleDuel(d, "void");
     } catch (e) {
       console.error("colosseum settlement:", (e as Error).message);
     }
@@ -512,12 +524,12 @@ export function colosseumView(p: Player) {
   const all = Object.values(duels()).sort((a, b) => b.createdAt - a.createdAt);
   const board = Object.values(db.data.players)
     .filter((x) => !x.bot && x.colosseum?.duels)
-    .map((x) => ({ name: x.name, duels: x.colosseum!.duels, steelWins: x.colosseum!.steelWins, foresightWins: x.colosseum!.foresightWins, mightWon: x.colosseum!.mightWon, me: x.id === p.id }))
-    .sort((a, b) => b.mightWon - a.mightWon || b.steelWins - a.steelWins)
+    .map((x) => ({ name: x.name, duels: x.colosseum!.duels, steelWins: x.colosseum!.steelWins, foresightWins: x.colosseum!.foresightWins, goldWon: x.colosseum!.goldWon, me: x.id === p.id }))
+    .sort((a, b) => b.goldWon - a.goldWon || b.steelWins - a.steelWins)
     .slice(0, 10);
   return {
     config: COLOSSEUM,
-    might: p.might ?? 0,
+    gold: p.gold,
     stats: stats(p),
     open: all.filter((d) => d.status === "open").slice(0, 30).map((d) => duelView(d, p)),
     mine: all.filter((d) => d.challenger.playerId === p.id || d.rival?.playerId === p.id).slice(0, 25).map((d) => duelView(d, p)),

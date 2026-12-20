@@ -89,8 +89,8 @@ async function tabHtml(G) {
           ? `<table class="board"><thead><tr><th>Question</th><th>Call</th><th class="num">Result</th></tr></thead><tbody>${preds
               .map(
                 (p) =>
-                  `<tr><td>${esc(p.question)}<br><span class="note">${esc(p.bounty)}</span></td><td>${p.side.toUpperCase()} · ${pct(p.confBps)}${p.stake ? ` · ${fmt(p.stake)}g at ${cents(p.priceBps)}` : " · free"}</td><td class="num">${
-                    p.correct === undefined ? "Pending" : p.correct ? `<span class="ok-text">Right</span> +${fmt(p.payout)}g +${p.crystals}◆` : `<span class="bad-text">Wrong</span> +${p.crystals}◆`
+                  `<tr><td>${esc(p.question)}<br><span class="note">${esc(p.bounty)}</span></td><td>${p.side.toUpperCase()} · ${pct(p.confBps)}${p.stake ? ` · ${fmt(p.stake)} Gold` : " · free"}</td><td class="num">${
+                    p.correct === undefined ? "Pending" : p.correct ? `<span class="ok-text">Right</span>${p.stake ? ` +${fmt(p.payout)} Gold` : ""} +${p.crystals}◆` : `<span class="bad-text">Wrong</span> +${p.crystals}◆`
                   }</td></tr>`,
               )
               .join("")}</tbody></table>`

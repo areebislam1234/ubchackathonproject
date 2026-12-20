@@ -32,8 +32,8 @@ async function main() {
   if (IS_LOCAL) await ensureLocalUsdc();
   const dep = await depositTarget();
   if (dep) console.log(`USDC        mint ${dep.mint}
-            deposits → ${dep.account} (owner ${dep.owner}), game balance ${await treasuryBalance()} USDC`);
-  if (!IS_LOCAL) console.log(`            Withdrawals draw on the game's USDC: send it some test USDC from https://faucet.circle.com (Solana devnet).`);
+            old Treasury deposits → ${dep.account} (owner ${dep.owner}), game balance ${await treasuryBalance()} USDC`);
+  if (!IS_LOCAL) console.log(`            Only needed for withdrawals of old deposits: send the game some test USDC from https://faucet.circle.com (Solana devnet).`);
   if (!IS_LOCAL) console.log(`\nNext: npm run print-filter, then create the QuickNode Stream (see README).`);
 }
 main().catch((e) => {

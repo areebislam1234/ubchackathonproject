@@ -20,6 +20,7 @@
     "settle": "tsx scripts/settle.ts",
     "world-preview": "tsx scripts/world-preview.ts",
     "typecheck": "tsc --noEmit",
+    "economy-check": "tsx scripts/economy-check.ts",
     "onchain-check": "tsx scripts/onchain-check.ts",
     "program-keypair": "tsx scripts/program-keypair.ts",
     "init-program": "tsx scripts/init-program.ts",

@@ -16,7 +16,7 @@ import { openDev } from "./screens/dev.js";
 import { openLair, refreshLairSheet } from "./screens/lair.js";
 import { openInventory, unseenCount } from "./screens/inventory.js";
 import { openIntel } from "./screens/intel.js";
-import { openVault } from "./screens/vault.js";
+import { openGoldShop } from "./screens/goldshop.js";
 import { openDossiers, openEconomy, openPublicProfile } from "./screens/economy.js";
 import { openColosseum } from "./screens/colosseum.js";
 import { openOdds } from "./screens/odds.js";
@@ -46,7 +46,7 @@ export const G = {
   openColosseum: (opts) => openColosseum(G, opts),
   openProfile: () => openProfile(G),
   openFights: () => openFights(G),
-  openVault: () => openVault(G),
+  openGoldShop: () => openGoldShop(G),
   openOdds: (market) => openOdds(G, market),
   travelTo,
   setCourse,
@@ -216,11 +216,8 @@ function renderHud() {
   $("hud-keep").textContent = m.buildings.keep;
   $("hud-trophies").innerHTML = `${icon("trophy", 1)} ${fmt(m.trophies)} trophies`;
   $("gold-val").textContent = fmt(m.gold);
-  $("gold-fill").style.width = `${Math.min(100, (m.gold / m.derived.vaultCap) * 100)}%`;
   $("crystal-val").textContent = fmt(m.crystals);
-  $("usdc-val").textContent = `◎${((m.vault?.lamports ?? 0) / 1e9).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
-  $("res-usdc").title = m.vault?.valueUsd != null ? `SOL in your vault: worth $${(m.vault.valueUsd / 1e6).toFixed(2)}. Growth turns into Might.` : "SOL in your vault";
-  $("might-val").textContent = fmt(m.might ?? 0);
+  $("crystal-fill").style.width = `${Math.min(100, (m.crystals / m.derived.vaultCap) * 100)}%`;
   G.view.setAttuned(m.attuned);
   G.view.setHome(m.home, m.buildings.keep);
   renderBagBadge();
@@ -320,7 +317,7 @@ function tickPrompt() {
     const wait = (l.readyAt ?? 0) - G.now();
     el.innerHTML = `<kbd>E</kbd><span class="p-main">${esc(l.name)}</span><span>${esc(l.tierName ?? l.tier)} boss · ${wait > 0 ? `back in ${timeLeft(wait)}` : "ready to fight"}</span>`;
   } else if (t.kind === "colosseum") {
-    el.innerHTML = `<kbd>E</kbd><span class="p-main">The Colosseum</span><span>1v1 duels for Might on live Gemini markets</span>`;
+    el.innerHTML = `<kbd>E</kbd><span class="p-main">The Colosseum</span><span>1v1 duels for Gold on live Gemini markets</span>`;
   } else if (t.kind === "home") {
     el.innerHTML = `<kbd>E</kbd><span class="p-main">Your fortress</span><span>Keep level ${G.me.buildings.keep} · upgrade buildings and train troops</span>`;
   } else {
@@ -487,7 +484,7 @@ $("minimap").addEventListener("click", () => openMap(G));
 // ── Feed ──────────────────────────────────────────────────────────────
 let feedSince = 0;
 let tickerMarket = null;
-const TICKER_LABEL = { chain: "On Solana", crier: "Town crier", duel: "Colosseum", battle: "Battle", boss: "Bosses", economy: "Treasury" };
+const TICKER_LABEL = { chain: "On Solana", crier: "Town crier", duel: "Colosseum", battle: "Battle", boss: "Bosses", economy: "Gold" };
 $("ticker").addEventListener("click", (e) => {
   if (tickerMarket && !(e.target instanceof HTMLAnchorElement)) openOdds(G, tickerMarket);
 });
@@ -521,9 +518,8 @@ $("btn-fortress").addEventListener("click", () => openFortress(G));
 $("btn-army").addEventListener("click", () => openArmy(G));
 $("btn-bag").addEventListener("click", () => openInventory(G));
 $("btn-intel").addEventListener("click", () => openIntel(G));
-$("btn-bank").addEventListener("click", () => openVault(G));
-$("res-usdc").addEventListener("click", () => openVault(G));
-$("res-might").addEventListener("click", () => openVault(G));
+$("btn-bank").addEventListener("click", () => openGoldShop(G));
+$("res-gold").addEventListener("click", () => openGoldShop(G));
 $("btn-ledger").addEventListener("click", () => openEconomy(G));
 $("btn-profile").addEventListener("click", () => openProfile(G));
 $("btn-arena").addEventListener("click", () => openColosseum(G));
@@ -557,7 +553,7 @@ addEventListener("keydown", (e) => {
   if (k === "r") openArmy(G);
   if (k === "b") openInventory(G);
   if (k === "i") openIntel(G);
-  if (k === "t") openVault(G);
+  if (k === "t") openGoldShop(G);
   if (k === "p") openProfile(G);
   if (k === "k") openColosseum(G);
   if (k === "o") openOdds(G);

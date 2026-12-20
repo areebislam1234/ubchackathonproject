@@ -2,13 +2,13 @@
 import crypto from "node:crypto";
 import { armyPower, simulate } from "../shared/battle.js";
 import { mulberry32 } from "../shared/rng.js";
-import { BOSSES, BOSS_TIERS, RELICS, autoFormation, bossArmy, formationArmy, rollLoot } from "../shared/rules.js";
+import { BOSS_CRYSTALS, BOSS_CRYSTALS_DAILY, BOSSES, BOSS_TIERS, RELICS, autoFormation, bossArmy, formationArmy, rollLoot } from "../shared/rules.js";
 import { FOG_CELL, FOG_W, REALMS, SIGHT } from "../shared/world.js";
 import { attackFormation, lairs } from "./bounties";
 import * as chain from "./chain/onchain";
 import { runBattle, stamp, verifyAgainstChain, type Decision } from "./chain/arbiter";
 import { db, feed, type BattleRecord, type Player } from "./db";
-import { GameError, award, boostsOf, earnDrills, exploredBytes, inventory, vigorOf } from "./players";
+import { addCrystals, GameError, award, boostsOf, earnDrills, exploredBytes, inventory, vigorOf } from "./players";
 import { grantReport } from "./intel/reports";
 import type { IntelRarity } from "./intel/types";
 
@@ -185,6 +185,11 @@ function grantLoot(p: Player, bossKey: string, seed: number, forceIntel: string 
   const loot = rollLoot(boss.tier, mulberry32((seed ^ 0x10075eed) >>> 0), { forceIntel, owned: inv.relics });
   // the minor army upgrade: drill points, capped per day
   const drillsLanded = earnDrills(p, loot.drills);
+  // Crystals, capped per day so lairs can't be farmed without end
+  const day = new Date().toISOString().slice(0, 10);
+  if (p.bossCrystals?.day !== day) p.bossCrystals = { day, n: 0 };
+  const crystals = addCrystals(p, Math.min((BOSS_CRYSTALS as any)[boss.tier] ?? 0, BOSS_CRYSTALS_DAILY - p.bossCrystals.n));
+  p.bossCrystals.n += crystals;
   if (loot.relic) {
     inv.relics[loot.relic] = { at: now(), from: bossKey };
     feed({ kind: "boss", text: `${p.name} claimed the ${(RELICS as any)[loot.relic].name} from ${boss.name}`, player: p.id });
@@ -196,5 +201,5 @@ function grantLoot(p: Player, bossKey: string, seed: number, forceIntel: string 
   }
   // the report is added to the collection now; its contents are fetched a moment later
   const report = loot.intel ? grantReport(p, bossKey, loot.intel.rarity as IntelRarity) : null;
-  return { ...loot, drillsLanded, intel: report ? { rarity: report.rarity, id: report.id, category: report.category } : null };
+  return { ...loot, drillsLanded, crystals, intel: report ? { rarity: report.rarity, id: report.id, category: report.category } : null };
 }

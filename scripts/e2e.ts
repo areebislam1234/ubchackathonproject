@@ -40,7 +40,7 @@ const { generateWorld, REALMS, realmForMarket, WORLD_SEED, placeBossLairs } = aw
 const { mulberry32 } = await import("../shared/rng.js");
 const { parseScenario } = await import("../server/intel/scenario");
 const { simulate } = await import("../shared/battle.js");
-const { payoutFor, crystalsFor, brier, TIERS, BOSSES, BOSS_TIERS, rollLoot, ORDER_KEYS, PRESET_KEYS, autoFormation } = await import("../shared/rules.js");
+const { betPool, crystalsFor, entryPot, brier, TIERS, BOSSES, BOSS_TIERS, rollLoot, ORDER_KEYS, PRESET_KEYS, autoFormation } = await import("../shared/rules.js");
 const { signStreamPayload } = await import("../shared/hmac");
 const { buildFilter, runFilter } = await import("../server/chain/filter");
 
@@ -89,7 +89,7 @@ try {
   ok((await call(null, "POST", "/api/register", { name: "Alice", password: "short" })).status === 400, "passwords need 8+ characters");
   const alice = (await call(null, "POST", "/api/register", { name: "Alice", password: "alice-secret-1" })).body;
   const bob = (await call(null, "POST", "/api/register", { name: "Bob", password: "bob-secret-22" })).body;
-  ok(alice.token && bob.token && alice.player.gold === 500, "two warlords register and start with 500 gold and an army");
+  ok(alice.token && bob.token && alice.player.gold === 0 && alice.player.crystals === 500, "two warlords register and start with 500 Crystals, no Gold and an army");
   ok((await call(null, "POST", "/api/register", { name: "ALICE", password: "something-else" })).status === 409, "names are unique, ignoring case");
   ok((await call(null, "POST", "/api/login", { name: "alice", password: "wrong-password" })).status === 401, "a wrong password is refused");
   const second = await call(null, "POST", "/api/login", { name: "alice", password: "alice-secret-1" });
@@ -138,9 +138,10 @@ try {
 
   console.log("\nEntering and battling");
   const fee = TIERS[det.tier as keyof typeof TIERS].entry;
+  if (fee) await call(alice.token, "POST", "/api/dev/player", { gold: fee });
   const en = await call(alice.token, "POST", `/api/bounties/${target.id}/enter`, {});
   const me1 = (await call(alice.token, "GET", "/api/me")).body;
-  ok(en.status === 200 && me1.gold === 500 - fee, `entry costs ${fee} gold`);
+  ok(en.status === 200 && me1.gold === 0, fee ? `entry costs ${fee} Gold` : "Common bounties are free to enter");
   ok((await call(alice.token, "POST", `/api/bounties/${target.id}/enter`, {})).status === 400, "can't enter twice");
   ok((await call(bob.token, "POST", `/api/bounties/${target.id}/attack`, { opponent: "guardian" })).status === 400, "can't attack without entering");
   const atk = (await call(alice.token, "POST", `/api/bounties/${target.id}/attack`, { opponent: "guardian", units: { infantry: 6, archer: 4 } })).body;
@@ -164,14 +165,14 @@ try {
   ok(rivals.leaderboard.some((x: any) => x.bot), `rival warlords joined (${rivals.participants} on the board)`);
 
   console.log("\nEnd of battles: rewards and the reveal");
-  const goldBefore = (await call(alice.token, "GET", "/api/me")).body.gold;
+  const before = (await call(alice.token, "GET", "/api/me")).body;
   await call(alice.token, "POST", `/api/dev/end/${target.id}`, {});
   const rev = (await call(alice.token, "GET", `/api/bounties/${target.id}`)).body;
   const mine = rev.results.you;
-  const goldAfter = (await call(alice.token, "GET", "/api/me")).body.gold;
+  const afterEnd = (await call(alice.token, "GET", "/api/me")).body;
   ok(rev.status === "revealed" && typeof rev.question === "string" && rev.market?.startsWith("GEMI-"), `entrants see the question: "${rev.question}"`);
-  ok(goldAfter - goldBefore === mine.gold, `placement #${mine.rank} paid ${mine.gold} gold`);
-  ok(mine.stakeCap === (mine.rank <= 3 ? TIERS[det.tier as keyof typeof TIERS].stake[mine.rank - 1] * (det.featured ? 1.5 : 1) : 0), `stake allowance follows placement (${mine.stakeCap} gold)`);
+  ok(afterEnd.crystals - before.crystals === mine.crystals && afterEnd.gold === fee && mine.gold === 0, `placement #${mine.rank} paid ${mine.crystals} Crystals, and a lone real player gets any entry fee back`);
+  ok(mine.stakeCap === 0, "with no other real player there is no Gold to bet against");
   const outsider = (await call(bob.token, "GET", `/api/bounties/${target.id}`)).body;
   ok(outsider.question === null, "players who didn't fight never see the question");
   const mkt = realmForMarket(rev.category, rev.question);
@@ -184,11 +185,10 @@ try {
 
   console.log("\nPrediction and Gemini settlement");
   ok((await call(bob.token, "POST", `/api/bounties/${target.id}/predict`, { side: "yes", confBps: 7000, stake: 0 })).status === 400, "outsiders can't call the question");
-  ok((await call(alice.token, "POST", `/api/bounties/${target.id}/predict`, { side: "yes", confBps: 7000, stake: mine.stakeCap + 50 })).status === 400, "can't stake more than your placement allows");
-  const stake = Math.min(mine.stakeCap, 40);
-  const pr = (await call(alice.token, "POST", `/api/bounties/${target.id}/predict`, { side: "yes", confBps: 8000, stake })).body;
+  ok((await call(alice.token, "POST", `/api/bounties/${target.id}/predict`, { side: "yes", confBps: 7000, stake: mine.stakeCap + 50 })).status === 400, "can't bet more than your limit");
+  const pr = (await call(alice.token, "POST", `/api/bounties/${target.id}/predict`, { side: "yes", confBps: 8000, stake: 0 })).body;
   const price = pr.prediction.priceBps;
-  ok(price === rev.quote.askBps || price > 0, `YES bought at Gemini's ask (${price / 100}¢)`);
+  ok(price === rev.quote.askBps || price > 0, `the call records Gemini's ask (${price / 100}¢)`);
   const g0 = (await call(alice.token, "GET", "/api/me")).body;
   await call(alice.token, "POST", `/api/dev/settle/${target.id}`, { side: "yes" });
   const settled = await until("settlement", async () => {
@@ -196,14 +196,15 @@ try {
     return r.status === "resolved" && r;
   });
   const g1 = (await call(alice.token, "GET", "/api/me")).body;
-  const expectPay = payoutFor(stake, price);
   const expectCrystals = crystalsFor(brier("yes", 8000, "yes"));
-  ok(settled.prediction.correct && settled.prediction.payout === expectPay && g1.gold - g0.gold === expectPay, `a right call pays stake ÷ price: ${stake} → ${expectPay} gold`);
+  ok(settled.prediction.correct && settled.prediction.payout === 0 && g1.gold === g0.gold, "a free call never moves Gold");
   ok(g1.crystals - g0.crystals === expectCrystals && expectCrystals === 50, `80% sure and right: Brier 0.04 → +${expectCrystals} crystals`);
 
   console.log("\nFortress and army");
-  ok((await call(bob.token, "POST", "/api/fortress/upgrade", { building: "keep" })).status === 400, "the Keep needs crystals: Bob has none");
-  ok((await call(bob.token, "POST", "/api/fortress/upgrade", { building: "barracks" })).status === 200, "the Barracks upgrade with gold");
+  await call(bob.token, "POST", "/api/dev/player", { crystals: 100 });
+  ok((await call(bob.token, "POST", "/api/fortress/upgrade", { building: "keep" })).status === 400, "the Keep costs 300 Crystals: Bob only has 100");
+  await call(bob.token, "POST", "/api/dev/player", { crystals: 500 });
+  ok((await call(bob.token, "POST", "/api/fortress/upgrade", { building: "barracks" })).status === 200, "the Barracks upgrade with Crystals");
   ok((await call(bob.token, "POST", "/api/fortress/upgrade", { building: "barracks" })).status === 400, "buildings can't rise more than one level above the Keep");
   ok((await call(bob.token, "POST", "/api/army/train", { unit: "siege", count: 1 })).status === 400, "Siege stays locked until Barracks level 4");
   ok((await call(bob.token, "POST", "/api/army/train", { unit: "tank", count: 1 })).status === 200, "Tanks unlock at Barracks level 2");
@@ -295,7 +296,42 @@ try {
   const seen = (await call(bob.token, "GET", "/api/bounties")).body.bounties;
   ok(seen.every((b: any) => b.discovered), "reveal uncovers every bounty on the map");
   const rs = (await call(bob.token, "POST", "/api/dev/reset", {})).body;
-  ok(rs.gold === 500 && rs.buildings.keep === 1 && rs.army.cavalry === 0, "reset puts the warlord back to a fresh start");
+  ok(rs.gold === 25000 && rs.crystals === 500 && rs.buildings.keep === 1 && rs.army.cavalry === 0, "reset puts the warlord back to a fresh start (Gold is left alone)");
+
+  console.log("\nGold bounties");
+  {
+    const gina = (await call(null, "POST", "/api/register", { name: "Gina", password: "gina-secret-66" })).body;
+    const hank = (await call(null, "POST", "/api/register", { name: "Hank", password: "hank-secret-77" })).body;
+    const gb = (await call(gina.token, "POST", "/api/dev/spawn", { realm: "crownlands", tier: "rare", featured: false })).body;
+    const url = `/api/bounties/${gb.id}`;
+    const gold = async (t: string) => (await call(t, "GET", "/api/me")).body.gold as number;
+    const both = async () => (await gold(gina.token)) + (await gold(hank.token));
+    for (const w of [gina, hank]) await call(w.token, "POST", "/api/explore", { cells: [], pos: { x: gb.x, y: gb.y + 2 } });
+    ok((await call(gina.token, "POST", `${url}/enter`, {})).status === 400, "a Rare bounty costs Gold: you can't enter without it");
+    for (const w of [gina, hank]) {
+      await call(w.token, "POST", "/api/dev/player", { gold: 500 });
+      await call(w.token, "POST", `${url}/enter`, {});
+      await call(w.token, "POST", `${url}/attack`, { opponent: "guardian" });
+    }
+    ok((await both()) === 820, "both entry fees (90 each) went into the pot");
+    await call(gina.token, "POST", `/api/dev/end/${gb.id}`, {});
+    const rvg = (await call(gina.token, "GET", url)).body;
+    const pot = entryPot(180, 2);
+    ok(rvg.gold.pot === 180 && (await both()) === 1000 - pot.cut, `the two real players split the pot less the game's 5% (${pot.prizes.join(" / ")}); rival warlords get none`);
+    const capG = rvg.results.you.stakeCap;
+    ok(capG > 0 && (await call(gina.token, "POST", `${url}/predict`, { side: "yes", confBps: 7000, stake: capG + 1 })).status === 400, `everyone who fought can bet, up to their limit (${capG})`);
+    const start = await both();
+    await call(gina.token, "POST", `${url}/predict`, { side: "yes", confBps: 7000, stake: 100 });
+    await call(hank.token, "POST", `${url}/predict`, { side: "no", confBps: 7000, stake: 60 });
+    ok((await both()) === start - 160, "bets are held until Gemini settles");
+    await call(gina.token, "POST", `/api/dev/settle/${gb.id}`, { side: "yes" });
+    const done = await until("the Gold bounty to settle", async () => {
+      const r = (await call(gina.token, "GET", url)).body;
+      return r.status === "resolved" && r;
+    });
+    const bets = betPool([{ id: "g", side: "yes", stake: 100 }, { id: "h", side: "no", stake: 60 }], "yes");
+    ok(done.prediction.payout === (bets.payouts as any).g && (await both()) === start - bets.cut, `the right side takes the 160 pool less 5%: 100 → ${done.prediction.payout} Gold`);
+  }
 
   console.log("\nBoss lairs");
   const lairs = placeBossLairs(world, BOSSES);
@@ -311,15 +347,15 @@ try {
   ok(disc.lairs.includes(common.id), "walking up to a lair discovers it");
   const army0 = { infantry: 6, archer: 4 };
   ok((await call(ct, "POST", `/api/bosses/${common.id}/challenge`, { units: army0, requestId: "far-away-001", pos: { x: common.x + 40, y: common.y } })).status === 400, "you must stand at the lair to challenge it");
-  const bg0 = (await call(ct, "GET", "/api/me")).body.gold;
+  const bg0 = (await call(ct, "GET", "/api/me")).body.crystals;
   const fightB = (await call(ct, "POST", `/api/bosses/${common.id}/challenge`, { units: army0, requestId: "boss-fight-001", pos: near(common) })).body;
-  ok(fightB.win === true && fightB.loot.drillsLanded === 1 && !("gold" in fightB.loot), "the starting army beats a common boss: 1 drill point, no gold");
+  ok(fightB.win === true && fightB.loot.drillsLanded === 1 && fightB.loot.crystals === 25 && !("gold" in fightB.loot), "the starting army beats a common boss: 1 drill point and 25 Crystals, never Gold");
   const bossReplay: any = simulate({ engine: fightB.battle.engine, attacker: { units: fightB.battle.attacker.units, levels: fightB.battle.attacker.levels, boosts: fightB.battle.attacker.boosts, vigor: fightB.battle.attacker.vigor, formation: fightB.battle.attacker.formation }, defender: fightB.battle.defender, seed: fightB.battle.seed, record: true });
   ok(bossReplay.score === fightB.battle.result.score && bossReplay.slots[1].some((u: any) => u.unit === "boss"), "boss fights replay exactly in the browser, champion included");
   const dupB = (await call(ct, "POST", `/api/bosses/${common.id}/challenge`, { units: army0, requestId: "boss-fight-001", pos: near(common) })).body;
-  const bg1 = (await call(ct, "GET", "/api/me")).body.gold;
+  const bg1 = (await call(ct, "GET", "/api/me")).body.crystals;
   const pool1 = (await call(ct, "GET", "/api/me")).body.drills.pool;
-  ok(dupB.battle.id === fightB.battle.id && bg1 === bg0 && pool1 === 1, "a duplicate request returns the same result and pays only once");
+  ok(dupB.battle.id === fightB.battle.id && bg1 === bg0 + 25 && pool1 === 1, "a duplicate request returns the same result and pays only once");
   ok((await call(ct, "POST", `/api/bosses/${common.id}/challenge`, { units: army0, requestId: "boss-fight-002", pos: near(common) })).status === 429, "the boss retreats after every attempt (cooldown)");
   await call(ct, "POST", "/api/explore", { cells: [], pos: near(legend) });
   await call(ct, "POST", "/api/dev/player", { army: { infantry: 6, archer: 4 } });
@@ -335,10 +371,10 @@ try {
     const want = (BOSS_TIERS as any)[tier].intel.chance;
     ok(Math.abs(n / 5000 - want) < 0.03, `${tier} bosses drop intel ${(n / 5000).toFixed(2)} of the time (configured ${want}), never guaranteed`);
   }
-  const maxed = { gold: 5000, buildings: { keep: 5, barracks: 5, training: 5, vault: 5, towers: 5 }, army: { infantry: 6, archer: 6, tank: 3, cavalry: 3, siege: 2 }, unitLevels: { infantry: 5, archer: 5, tank: 5, cavalry: 5, siege: 5 } };
+  const maxed = { crystals: 5000, buildings: { keep: 5, barracks: 5, training: 5, vault: 5, towers: 5 }, army: { infantry: 6, archer: 6, tank: 3, cavalry: 3, siege: 2 }, unitLevels: { infantry: 5, archer: 5, tank: 5, cavalry: 5, siege: 5 } };
   await call(ct, "POST", "/api/dev/player", { ...maxed, buildings: { ...maxed.buildings, barracks: 2 }, inventory: { materials: { timber: 10 }, manuals: { infantry: 1 } } });
   const upB = (await call(ct, "POST", "/api/fortress/upgrade", { building: "barracks", useMaterials: true })).body;
-  ok(upB.materialsUsed === 7 && upB.goldPaid === 300 - 140, "materials take gold off a building upgrade, up to half");
+  ok(upB.materialsUsed === 7 && upB.crystalsPaid === 300 - 140, "materials take Crystals off a building upgrade, up to half");
   await call(ct, "POST", "/api/dev/player", { unitLevels: { infantry: 2 } });
   const man = await call(ct, "POST", "/api/army/upgrade", { unit: "infantry", use: "manual" });
   ok(man.status === 200 && man.body.level === 3, "a training manual levels a unit for free");
@@ -388,28 +424,17 @@ try {
   const legacy = simulate({ attacker: { units: { infantry: 6 }, levels: {} }, defender: { units: { archer: 4 }, levels: {}, towers: 1 }, seed: 5 }) as any;
   ok(legacy.engine === undefined && typeof legacy.score === "number", "battles recorded before formations still replay with the original engine");
 
-  console.log("\nThe yield economy");
-  const dref = (await call(ct, "POST", "/api/funds/deposit", { usdc: 20 })).body;
-  ok(dref.url?.startsWith("solana:") && dref.url.includes(`spl-token=${dref.mint}`) && dref.url.includes(`reference=${dref.reference}`), "deposits use a Solana Pay link with the game's test USDC mint and a reference");
-  const depBody = JSON.stringify({ events: [{ signature: "e2e-deposit-1", slot: 1, blockTime: 1, memos: [], badges: [], deposits: [{ from: "SomeoneElse111", amount: 20_000_000, keys: [dref.reference] }] }] });
-  const postDep = () => fetch(`${gameUrl}/webhooks/quicknode`, { method: "POST", headers: { "content-type": "application/json", ...signStreamPayload(process.env.QUICKNODE_WEBHOOK_SECRET!, depBody) }, body: depBody }).then((r) => r.json() as any);
-  const da = await postDep();
-  const db2 = await postDep();
-  const fd = (await call(ct, "GET", "/api/funds")).body;
-  ok(da.applied === 1 && db2.applied === 0 && fd.cash === 20_000_000 && fd.principal === 20_000_000, "a deposit the Stream reports is credited once, as principal");
-  ok((await call(ct, "POST", "/api/funds/convert", { usdc: 1, requestId: "e2e-convert-1" })).status === 400, "principal never converts into Might (only realized yield does)");
-  await call(ct, "POST", "/api/dev/usdc", { might: 1300 });
-  const might0 = (await call(ct, "GET", "/api/me")).body.might;
+  console.log("\nAbilities");
+  await call(ct, "POST", "/api/dev/player", { crystals: 1300 });
   const ab1 = (await call(ct, "POST", "/api/army/ability", { id: "volley" })).body;
   const ab2 = (await call(ct, "POST", "/api/army/ability", { id: "volley" })).body;
-  ok(ab1.abilities?.unlocked.includes("volley") && ab1.might === might0 - 600 && ab2.might === ab1.might, "Might unlocks an ability once (Volley = 600 Might); a repeat never charges twice");
+  ok(ab1.abilities?.unlocked.includes("volley") && ab1.crystals === 700 && ab2.crystals === 700, "Crystals unlock an ability once (Volley = 600); a repeat never charges twice");
   ok(ab1.abilities.loadout.includes("volley"), "a new ability goes straight into the loadout while there is room");
   ok((await call(ct, "POST", "/api/army/loadout", { abilities: ["volley", "bulwark", "rally"] })).status === 400, "a loadout holds at most 2 abilities");
   ok((await call(ct, "POST", "/api/army/loadout", { abilities: ["revive"] })).status === 400, "only unlocked abilities can be brought");
   ok((await call(ct, "POST", "/api/army/ability", { id: "nope" })).status === 400, "unknown abilities are refused");
-  ok((await call(ct, "POST", "/api/army/mastery", { unit: "archer" })).status === 400, "Mastery is gone (it became abilities)");
-  const wd = await call(ct, "POST", "/api/funds/withdraw", { usdc: 500, requestId: "e2e-withdraw-1" });
-  ok(wd.status === 400, "withdrawals over your cash, or without a verified wallet, are refused");
+  ok((await call(ct, "POST", "/api/funds/convert", { usdc: 1 })).status === 404 && (await call(ct, "POST", "/api/vault/deposit/prepare", { sol: 1 })).status === 404, "the SOL Vault and the Treasury are gone");
+  ok((await call(ct, "POST", "/api/legacy/withdraw", { asset: "usdc", amount: 5, requestId: "e2e-legacy-01" })).status === 400, "only deposits made before they closed can be withdrawn");
 
   console.log("\nIntelligence");
   const sc = parseScenario({ ticker: "NBAMVP27", title: "2027 NBA MVP", category: "Sports", contracts: [{ label: "Shai Gilgeous-Alexander wins MVP", instrumentSymbol: "A" }, { label: "Nikola Jokić wins MVP", instrumentSymbol: "B" }] }, { label: "Shai Gilgeous-Alexander wins MVP", instrumentSymbol: "A" });
@@ -469,20 +494,20 @@ try {
 
   console.log("\nThe Colosseum");
   const colo = (await call(cara.token, "GET", "/api/colosseum")).body;
-  ok(colo.config.burnBps === 500 && colo.might === 0 && Array.isArray(colo.open), "the Colosseum opens with its rules and your Might");
-  await call(cara.token, "POST", "/api/dev/usdc", { might: 1000 });
+  ok(colo.config.maxStake === 1000 && colo.gold === 0 && Array.isArray(colo.open), "the Colosseum opens with its rules and your Gold");
+  await call(cara.token, "POST", "/api/dev/player", { gold: 1000 });
   const dax = (await call(null, "POST", "/api/register", { name: "Dax", password: "dax-secret-444" })).body;
-  await call(dax.token, "POST", "/api/dev/usdc", { might: 1000 });
+  await call(dax.token, "POST", "/api/dev/player", { gold: 1000 });
   const caraArmy = (await call(cara.token, "GET", "/api/me")).body.army;
   const mkt = markets.find((m: any) => m.market !== markets[0].market) ?? markets[0];
   const rid = crypto.randomUUID().replace(/-/g, "");
   ok((await call(cara.token, "POST", "/api/colosseum/challenge", { units: {}, stake: 100, market: mkt.market, side: "yes", confBps: 7000, requestId: rid })).status === 400, "a challenge needs an army");
-  ok((await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 5000, market: mkt.market, side: "yes", confBps: 7000, requestId: rid })).status === 400, "you can't stake Might you don't have");
+  ok((await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 5000, market: mkt.market, side: "yes", confBps: 7000, requestId: rid })).status === 400, "you can't stake Gold you don't have");
   ok((await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 100, market: "GEMI-NOPE", side: "yes", confBps: 7000, requestId: rid })).status === 400, "only open Gemini markets can be duelled on");
   const ch = await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 200, market: mkt.market, side: "yes", confBps: 7000, requestId: rid });
   const again = await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 200, market: mkt.market, side: "yes", confBps: 7000, requestId: rid });
   const duelId = ch.body.duel.id;
-  ok(ch.status === 200 && ch.body.might === 800 && again.body.duel.id === duelId && (await call(cara.token, "GET", "/api/me")).body.might === 800, "issuing a challenge escrows the stake, once (a retried request returns the same duel)");
+  ok(ch.status === 200 && ch.body.gold === 800 && again.body.duel.id === duelId && (await call(cara.token, "GET", "/api/me")).body.gold === 800, "issuing a challenge escrows the stake, once (a retried request returns the same duel)");
   const seenByDax = (await call(dax.token, "GET", `/api/colosseum/${duelId}`)).body;
   ok(seenByDax.challenger.call === null && /^[0-9a-f]{64}$/.test(seenByDax.challenger.commit), "a rival sees only the hash of the challenger's call until the fight");
   const committed = await until("challenger's receipt on Solana", async () => {
@@ -495,10 +520,10 @@ try {
   const acc = await call(dax.token, "POST", `/api/colosseum/${duelId}/accept`, { units: daxArmy, side: "no", confBps: 6000, requestId: crypto.randomUUID().replace(/-/g, "") });
   const fought = acc.body.duel;
   const replayDuel = simulate({ engine: acc.body.battle.engine, attacker: { units: acc.body.battle.attacker.units, levels: acc.body.battle.attacker.levels, boosts: acc.body.battle.attacker.boosts, vigor: acc.body.battle.attacker.vigor, formation: acc.body.battle.attacker.formation }, defender: acc.body.battle.defender, seed: acc.body.battle.seed });
-  ok(acc.status === 200 && fought.status === "fought" && fought.steel.pot === 190 && replayDuel.winner === acc.body.battle.result.winner && acc.body.battle.engine === 2, "answering fights at once, in formations; the replay matches; the steel half (190 of a 400 pot, 5% burned) goes to the winner");
-  const mightAfter = [(await call(cara.token, "GET", "/api/me")).body.might, (await call(dax.token, "GET", "/api/me")).body.might];
+  ok(acc.status === 200 && fought.status === "fought" && fought.steel.pot === 190 && replayDuel.winner === acc.body.battle.result.winner && acc.body.battle.engine === 2, "answering fights at once, in formations; the replay matches; the steel half (190 of a 400 pot, 5% to the game) goes to the winner");
+  const goldAfter = [(await call(cara.token, "GET", "/api/me")).body.gold, (await call(dax.token, "GET", "/api/me")).body.gold];
   const steelToCara = fought.steel.winner === cara.player.id;
-  ok(mightAfter[0] === 800 + (steelToCara ? 190 : 0) && mightAfter[1] === 800 + (steelToCara ? 0 : 190), "Might moves exactly: both staked 200, the winner got the steel half");
+  ok(goldAfter[0] === 800 + (steelToCara ? 190 : 0) && goldAfter[1] === 800 + (steelToCara ? 0 : 190), "Gold moves exactly: both staked 200, the winner got the steel half");
   ok((await call(cara.token, "GET", "/api/me")).body.army.infantry === caraArmy.infantry, "arena fights are to first blood: no units are lost");
   const revealed = (await call(dax.token, "GET", `/api/colosseum/${duelId}`)).body;
   const c = revealed.challenger.call;
@@ -512,33 +537,33 @@ try {
   // Cara said YES at 70% (Brier 0.09), Dax NO at 60% (Brier 0.36): Cara made the better call
   ok(settled.foresight.outcome === "yes" && settled.foresight.winner === cara.player.id && settled.challenger.brier === 0.09 && settled.rival.brier === 0.36, "when Gemini settles, the better-calibrated call takes the foresight half");
   ok(settled.seal.verified === true && settled.seal.memo === `stakeclash:v1:duel:${duelId}:${settled.hash}`, "the full result is sealed in a Solana memo and checked via the Stream");
-  ok((await call(cara.token, "GET", "/api/me")).body.might === 800 + (steelToCara ? 190 : 0) + 190, "the foresight half lands in the winner's Might");
+  ok((await call(cara.token, "GET", "/api/me")).body.gold === 800 + (steelToCara ? 190 : 0) + 190, "the foresight half lands in the winner's Gold");
   const caraMe = (await call(cara.token, "GET", "/api/me")).body;
   ok(!!caraMe.badges.gladiator === steelToCara || !!(await call(dax.token, "GET", "/api/me")).body.badges.gladiator === !steelToCara, "the steel winner earns the Gladiator badge");
   const openNow = (await call(cara.token, "GET", "/api/odds/markets")).body.markets.filter((m: any) => m.market !== mkt.market);
   const ch2 = (await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 50, market: openNow[0].market, side: "no", confBps: 5500, requestId: crypto.randomUUID().replace(/-/g, "") })).body;
   if (!ch2.duel) throw new Error(`second challenge refused: ${ch2.error}`);
-  const before = (await call(cara.token, "GET", "/api/me")).body.might;
+  const before = (await call(cara.token, "GET", "/api/me")).body.gold;
   const cancel = await call(cara.token, "POST", `/api/colosseum/${ch2.duel.id}/cancel`, {});
-  ok(cancel.status === 200 && cancel.body.might === before + 50, "cancelling an open challenge returns the stake");
+  ok(cancel.status === 200 && cancel.body.gold === before + 50, "cancelling an open challenge returns the stake");
   const ch3 = (await call(cara.token, "POST", "/api/colosseum/challenge", { units: caraArmy, stake: 0, market: openNow[0].market, side: "yes", confBps: 8000, requestId: crypto.randomUUID().replace(/-/g, "") })).body;
   await call(cara.token, "POST", "/api/dev/duel-bot", {});
   const botDuel = (await call(cara.token, "GET", `/api/colosseum/${ch3.duel.id}`)).body;
-  ok(botDuel.status === "fought" && botDuel.rival.bot && ["momentum", "contrarian"].includes(botDuel.rival.style) && botDuel.rival.call, "rival warlords answer untaken challenges, each trading with its own style");
+  ok(botDuel.status === "fought" && botDuel.rival.bot && ["momentum", "contrarian"].includes(botDuel.rival.style) && botDuel.rival.call, "rival warlords answer untaken free challenges, each trading with its own style");
   const board = (await call(cara.token, "GET", "/api/colosseum")).body;
   ok(board.board.some((r: any) => r.name === "Cara" && r.duels === 2) && board.mine.length >= 3, "duels count in the rankings and in My duels");
   }
 
-  console.log("\nThe SOL vault");
+  console.log("\nThe Gold shop");
   {
     const eve = (await call(null, "POST", "/api/register", { name: "Eve", password: "eve-secret-555" })).body;
-    ok((await call(eve.token, "POST", "/api/vault/deposit/prepare", { sol: 1 })).status === 400, "depositing SOL needs a wallet you can sign with");
+    ok((await call(eve.token, "POST", "/api/gold/prepare", { gold: 1000 })).status === 400, "buying Gold needs a wallet you can sign with");
     const kp = crypto.generateKeyPairSync("ed25519");
     const { getAddressDecoder } = await import("@solana/kit");
     const addr = getAddressDecoder().decode(Buffer.from(kp.publicKey.export({ format: "jwk" }).x!, "base64url"));
     const chv = (await call(eve.token, "POST", "/api/wallet/challenge", { address: addr })).body;
     await call(eve.token, "POST", "/api/wallet/link", { address: addr, signature: crypto.sign(null, Buffer.from(chv.message), kp.privateKey).toString("base64"), kind: "ingame" });
-    const drop = await call(eve.token, "POST", "/api/vault/airdrop", {});
+    const drop = await call(eve.token, "POST", "/api/gold/airdrop", {});
     const lamportsOf = async (a: string) => Number((await rpc("getBalance", [a]))?.value ?? 0);
     ok(drop.status === 200 && (await lamportsOf(addr)) >= 2e9, "the local faucet gives a wallet 2 SOL");
     await call(eve.token, "POST", "/api/dev/sol-price", { usd: 100 });
@@ -549,31 +574,16 @@ try {
       crypto.sign(null, message, kp.privateKey).copy(bytes, 1);
       return bytes.toString("base64");
     };
-    const prep = (await call(eve.token, "POST", "/api/vault/deposit/prepare", { sol: 1.5 })).body;
-    ok(prep.lamports === 1.5e9 && prep.from === addr && typeof prep.tx === "string", "the game prepares a 1.5 SOL transfer for the wallet to sign");
-    const other = (await call(eve.token, "POST", "/api/vault/deposit/prepare", { sol: 0.5 })).body;
-    ok((await call(eve.token, "POST", "/api/vault/deposit/submit", { nonce: prep.nonce, tx: signTx(other.tx) })).status === 400, "a signed transaction that isn't the prepared deposit is refused");
-    const dep = await call(eve.token, "POST", "/api/vault/deposit/submit", { nonce: prep.nonce, tx: signTx(prep.tx) });
-    ok(dep.status === 200 && dep.body.lamports === 1.5e9 && dep.body.hwmUsd === 150e6 && dep.body.mightEarned === 0, "the deposit lands on-chain and is credited: 1.5 SOL worth $150, no Might for depositing");
-    ok((await lamportsOf(addr)) < 0.6e9 && (await lamportsOf(dep.body.vault)) >= 1.5e9, "the SOL really moved from the wallet to the game's vault");
-    ok((await call(eve.token, "POST", "/api/vault/deposit/submit", { nonce: prep.nonce, tx: signTx(prep.tx) })).status === 400, "the same deposit can't be credited twice");
-    await call(eve.token, "POST", "/api/dev/sol-price", { usd: 110 });
-    let v = (await call(eve.token, "POST", "/api/dev/vault-tick", {})).body;
-    ok(v.mightEarned === 1500 && v.might === 1500, "SOL rises from $100 to $110: $15 of growth becomes 1,500 Might automatically");
-    await call(eve.token, "POST", "/api/dev/sol-price", { usd: 104 });
-    v = (await call(eve.token, "POST", "/api/dev/vault-tick", {})).body;
-    await call(eve.token, "POST", "/api/dev/sol-price", { usd: 110 });
-    v = (await call(eve.token, "POST", "/api/dev/vault-tick", {})).body;
-    ok(v.mightEarned === 1500, "a dip and recovery pays nothing twice (high-water mark)");
-    await call(eve.token, "POST", "/api/dev/sol-price", { usd: 112 });
-    v = (await call(eve.token, "POST", "/api/dev/vault-tick", {})).body;
-    ok(v.mightEarned === 1800 && Math.abs(v.highWaterPrice - 112) < 0.01, "a new high pays only the growth above the old one (+300 Might at $112)");
-    const before = await lamportsOf(addr);
-    const w = await call(eve.token, "POST", "/api/vault/withdraw", { sol: 0.5, requestId: crypto.randomUUID().replace(/-/g, "") });
-    ok(w.status === 200 && w.body.lamports === 1e9 && Math.abs(w.body.hwmUsd - 112e6) < 2 && (await lamportsOf(addr)) - before === 0.5e9, "withdrawing 0.5 SOL sends it back to the wallet and shrinks the high-water mark in proportion");
-    ok((await call(eve.token, "POST", "/api/vault/withdraw", { sol: 5, requestId: crypto.randomUUID().replace(/-/g, "") })).status === 400, "you can't withdraw more than your vault holds");
-    const me = (await call(eve.token, "GET", "/api/me")).body;
-    ok(me.vault.lamports === 1e9 && me.might === 1800, "the HUD sees the vault and the Might");
+    ok((await call(eve.token, "POST", "/api/gold/prepare", { gold: 50 })).status === 400, "purchases start at 100 Gold");
+    const prep = (await call(eve.token, "POST", "/api/gold/prepare", { gold: 5000 })).body;
+    ok(prep.lamports === 0.5e9 && prep.from === addr && typeof prep.tx === "string", "5,000 Gold ($50) is quoted at 0.5 SOL when SOL is $100");
+    const other = (await call(eve.token, "POST", "/api/gold/prepare", { gold: 100 })).body;
+    ok((await call(eve.token, "POST", "/api/gold/submit", { nonce: prep.nonce, tx: signTx(other.tx) })).status === 400, "a signed transaction for a different purchase is refused");
+    await call(eve.token, "POST", "/api/dev/sol-price", { usd: 50 });
+    const buy = await call(eve.token, "POST", "/api/gold/submit", { nonce: prep.nonce, tx: signTx(prep.tx) });
+    ok(buy.status === 200 && buy.body.gold === 5000, "the payment lands on-chain and the quoted Gold is credited, even if SOL's price moved");
+    ok((await lamportsOf(addr)) < 1.6e9 && (await lamportsOf(buy.body.treasury)) >= 0.5e9, "the SOL really moved from the wallet to the game's treasury");
+    ok((await call(eve.token, "POST", "/api/gold/submit", { nonce: prep.nonce, tx: signTx(prep.tx) })).status === 400 && (await call(eve.token, "GET", "/api/me")).body.gold === 5000, "the same payment can't be credited twice");
     await call(eve.token, "POST", "/api/dev/sol-price", { live: true });
   }
 

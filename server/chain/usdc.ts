@@ -1,4 +1,4 @@
-// USDC on Solana for the yield economy: which mint, where deposits go, and sending withdrawals.
+// USDC on Solana, kept so deposits from the old Treasury can be withdrawn (server/legacy.ts).
 //   devnet: Circle's devnet USDC (free from faucet.circle.com)
 //   local:  a test USDC mint `npm run setup-solana` creates on the local chain
 //   mainnet (later): set USDC_MINT to EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
@@ -34,13 +34,6 @@ export async function depositTarget() {
   const mint = usdcMint();
   if (!auth || !mint) return null;
   return { owner: auth.address as string, account: (await tokenAccount(auth.address, mint)) as string, mint };
-}
-
-/** A Solana Pay transfer request: Phantom and other wallets open it as a ready-to-sign USDC payment. */
-export function solanaPayUrl(recipient: string, mint: string, amountUsdc: number | null, reference: string) {
-  const q = new URLSearchParams({ "spl-token": mint, reference, label: "Fortune Front", message: "Deposit test USDC into Fortune Front" });
-  if (amountUsdc && amountUsdc > 0) q.set("amount", String(amountUsdc));
-  return `solana:${recipient}?${q.toString()}`;
 }
 
 /** Send USDC from the game to a player's wallet (creating their token account if needed). */

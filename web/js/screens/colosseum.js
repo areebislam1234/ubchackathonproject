@@ -1,4 +1,4 @@
-// The Colosseum: 1v1 duels for Might on a live Gemini market. Half the pot goes to the stronger
+// The Colosseum: 1v1 duels for Gold on a live Gemini market. Half the pot goes to the stronger
 // army right away (steel); half waits for Gemini to settle and goes to the better-calibrated call
 // (foresight). Every call is committed on Solana as a hash before the fight and revealed after.
 import { armyPower } from "/shared/battle.js";
@@ -61,11 +61,11 @@ function render(G) {
       <img src="${spriteUrl("colosseum", 2)}" alt="" class="colo-art">
       <div>
         <h2 style="margin:0">The Colosseum</h2>
-        <p class="sub" style="margin:2px 0 0">Two warlords, one live Gemini market. Both put up the same Might and make a call. The armies fight now: the winner takes the <b>steel</b> half of the pot. The <b>foresight</b> half waits for Gemini to settle the market and goes to the better-calibrated call.</p>
+        <p class="sub" style="margin:2px 0 0">Two warlords, one live Gemini market. Both put up the same Gold and make a call. The armies fight now: the winner takes the <b>steel</b> half of the pot. The <b>foresight</b> half waits for Gemini to settle the market and goes to the better-calibrated call.</p>
       </div>
     </div>
     <div class="facts" style="grid-template-columns:repeat(4,1fr)">
-      <div class="fact"><b>${fmt(d.might)}</b><span>Your Might</span></div>
+      <div class="fact"><b>${fmt(d.gold)}</b><span>Your Gold</span></div>
       <div class="fact"><b>${fmt(d.stats.duels)}</b><span>Duels</span></div>
       <div class="fact"><b>${fmt(d.stats.steelWins)}</b><span>Steel wins</span></div>
       <div class="fact"><b>${fmt(d.stats.foresightWins)}</b><span>Foresight wins</span></div>
@@ -86,12 +86,12 @@ function boardTab(G) {
       const mineOpen = x.challenger.playerId === G.me.id;
       const wait = x.botAt ? x.botAt - d.now : null;
       return `<div class="card duel-card">
-        <div class="row spread"><h4>${mineOpen ? esc(x.challenger.name) : `<a href="#" data-profile="${esc(x.challenger.playerId)}">${esc(x.challenger.name)}</a>`}${mineOpen ? " (you)" : ""}</h4><span class="tag ${x.stake ? "featured" : ""}">${x.stake ? `${fmt(x.stake)} Might` : "For glory"}</span></div>
+        <div class="row spread"><h4>${mineOpen ? esc(x.challenger.name) : `<a href="#" data-profile="${esc(x.challenger.playerId)}">${esc(x.challenger.name)}</a>`}${mineOpen ? " (you)" : ""}</h4><span class="tag ${x.stake ? "featured" : ""}">${x.stake ? `${fmt(x.stake)} Gold` : "For glory"}</span></div>
         <p class="duel-q">${esc(x.question)}</p>
         <p class="stats">Army power ${fmt(x.challenger.power)} · call sealed ${icon("lock", 1)} <span class="mono" title="SHA-256 commitment posted on Solana">${esc(x.challenger.commit.slice(0, 10))}…</span> ${receiptChip(x.challenger.receipt)}</p>
         ${
           mineOpen
-            ? `<div class="row"><span class="note">${wait !== null && wait > 0 ? `A rival warlord steps in within ${timeLeft(wait)} if no one answers.` : "Waiting for a rival…"}</span><button class="btn btn-small btn-ghost" data-cancel="${x.id}">Cancel</button></div>`
+            ? `<div class="row"><span class="note">${wait !== null && wait > 0 ? `A rival warlord steps in within ${timeLeft(wait)} if no one answers.` : (x.stake ? "Waiting for a player…" : "Waiting for a rival…")}</span><button class="btn btn-small btn-ghost" data-cancel="${x.id}">Cancel</button></div>`
             : `<button class="btn btn-fight" data-answer="${x.id}">Answer the challenge</button>`
         }
       </div>`;
@@ -105,7 +105,7 @@ function boardTab(G) {
         })
         .join("")}</tbody></table>`
     : "";
-  return `${cards ? `<div class="cards">${cards}</div>` : `<div class="coach">No open challenges right now. Issue one: pick a market, make your call, choose your army. A rival warlord answers within ${COLOSSEUM.botAcceptSec} seconds if no player does.</div><button class="btn btn-go btn-big" data-tab="issue">Issue a challenge</button>`}${recent}`;
+  return `${cards ? `<div class="cards">${cards}</div>` : `<div class="coach">No open challenges right now. Issue one: pick a market, make your call, choose your army. If the duel is for glory, a rival warlord answers within ${COLOSSEUM.botAcceptSec} seconds when no player does. Gold duels wait for a real player.</div><button class="btn btn-go btn-big" data-tab="issue">Issue a challenge</button>`}${recent}`;
 }
 
 // ── Issue a challenge ─────────────────────────────────────────────────
@@ -144,13 +144,13 @@ function armyPicker(G) {
 
 function potLine(stake) {
   const p = duelPot(stake);
-  if (!stake) return "A duel for glory: no Might changes hands, but wins count in the rankings and the first one earns the Gladiator badge on Solana.";
-  return `Pot ${fmt(p.pot)} Might: <b>${fmt(p.steel)}</b> to the winning army now, <b>${fmt(p.foresight)}</b> to the better call when Gemini settles, ${fmt(p.burned)} burned.`;
+  if (!stake) return "A duel for glory: no Gold changes hands, but wins count in the rankings and the first one earns the Gladiator badge on Solana.";
+  return `Pot ${fmt(p.pot)} Gold: <b>${fmt(p.steel)}</b> to the winning army now, <b>${fmt(p.foresight)}</b> to the better call when Gemini settles, ${fmt(p.cut)} to the game (5%).`;
 }
 
 function issueForm(G) {
   const m = st.markets.find((x) => x.market === st.market);
-  const max = Math.min(COLOSSEUM.maxStake, st.data.might);
+  const max = Math.min(COLOSSEUM.maxStake, st.data.gold);
   st.stake = Math.min(st.stake, max);
   return `
     <h3>1 · Pick a live market</h3>
@@ -160,8 +160,8 @@ function issueForm(G) {
     ${callControls(m)}
     <p class="note">${icon("lock", 1)} Your call is committed on Solana the moment you issue the challenge: a hash of your side, confidence and the Gemini price right now. Your rival can't see it until the fight; afterwards anyone can check it.</p>
     <h3>3 · Stake and army</h3>
-    <div class="slider-row"><label for="c-stake">Stake (Might)</label><input id="c-stake" type="range" min="0" max="${max}" step="${max > 200 ? 10 : 1}" value="${st.stake}" ${max ? "" : "disabled"} /><output id="c-stake-out">${st.stake}</output></div>
-    ${max ? "" : `<p class="note">You have no Might yet. It comes from realized investment yield in the Treasury (T). You can still duel for glory.</p>`}
+    <div class="slider-row"><label for="c-stake">Stake (Gold)</label><input id="c-stake" type="range" min="0" max="${max}" step="${max > 200 ? 10 : 1}" value="${st.stake}" ${max ? "" : "disabled"} /><output id="c-stake-out">${st.stake}</output></div>
+    ${max ? "" : `<p class="note">You have no Gold. Buy some with the Gold button (T), or duel for glory.</p>`}
     <div class="coach" id="c-pot">${potLine(st.stake)}</div>
     ${armyPicker(G)}
     <button class="btn btn-fight btn-big" id="c-issue" ${m ? "" : "disabled"}>Issue the challenge</button>`;
@@ -172,10 +172,10 @@ function answerForm(G) {
   const x = st.data.open.find((d) => d.id === st.answering);
   if (!x) return `<p class="note">That challenge was already answered.</p><button class="btn" data-tab="board">Back</button>`;
   const m = st.markets.find((y) => y.market === x.market) ?? { question: x.question, eventTitle: x.eventTitle, nowBps: null, spark: [], changeBps: null };
-  const short = x.stake > st.data.might;
+  const short = x.stake > st.data.gold;
   return `
     <button class="btn btn-small btn-ghost" data-tab="board">← Challenges</button>
-    <h3>${esc(x.challenger.name)} challenges you${x.stake ? ` for ${fmt(x.stake)} Might` : " for glory"}</h3>
+    <h3>${esc(x.challenger.name)} challenges you${x.stake ? ` for ${fmt(x.stake)} Gold` : " for glory"}</h3>
     ${marketBlock(m)}
     <p class="note">Their call is sealed ${icon("lock", 1)} <span class="mono">${esc(x.challenger.commit.slice(0, 16))}…</span>, committed on Solana ${ago(x.challenger.committedAt)}. Their army: power ${fmt(x.challenger.power)}.</p>
     <div class="scout" id="c-scout" data-player="${esc(x.challenger.playerId)}"><p class="note">Scouting ${esc(x.challenger.name)}…</p></div>
@@ -184,7 +184,7 @@ function answerForm(G) {
     <div class="coach">${potLine(x.stake)}</div>
     <h3>Your army</h3>
     ${armyPicker(G)}
-    <button class="btn btn-fight btn-big" id="c-accept" ${short ? "disabled" : ""}>${short ? `You need ${fmt(x.stake)} Might` : "Answer and fight"}</button>`;
+    <button class="btn btn-fight btn-big" id="c-accept" ${short ? "disabled" : ""}>${short ? `You need ${fmt(x.stake)} Gold` : "Answer and fight"}</button>`;
 }
 
 // ── My duels ──────────────────────────────────────────────────────────
@@ -209,11 +209,13 @@ function duelCard(G, x) {
     x.status === "open" ? "Waiting for a rival" : x.status === "cancelled" ? "Cancelled" : x.status === "fought" ? "Fought · awaiting Gemini" : `Settled ${x.foresight.outcome.toUpperCase()}`;
   const foresight =
     x.status === "settled"
-      ? x.foresight.winner === "split"
-        ? `Both calls were equally good: the ${fmt(x.foresight.pot)} Might foresight half was split.`
-        : `${esc(sides.find((s) => s.playerId === x.foresight.winner)?.name)} made the better call and took ${fmt(x.foresight.pot)} Might.`
+      ? x.foresight.outcome === "void"
+        ? `This market never settled on Gemini, so the ${fmt(x.foresight.pot)} Gold foresight half was split.`
+        : x.foresight.winner === "split"
+        ? `Both calls were equally good: the ${fmt(x.foresight.pot)} Gold foresight half was split.`
+        : `${esc(sides.find((s) => s.playerId === x.foresight.winner)?.name)} made the better call and took ${fmt(x.foresight.pot)} Gold.`
       : x.status === "fought"
-        ? `The foresight half (${fmt(x.pot.foresight)} Might) goes to the better-calibrated call when Gemini settles this market.`
+        ? `The foresight half (${fmt(x.pot.foresight)} Gold) goes to the better-calibrated call when Gemini settles this market.`
         : "";
   const devSettle = G.cfg.devTools && G.cfg.mockGemini && x.status === "fought" ? `<button class="btn btn-small btn-ghost" data-dsettle="${x.id}:yes">Dev: settle YES</button><button class="btn btn-small btn-ghost" data-dsettle="${x.id}:no">Dev: settle NO</button>` : "";
   return `<div class="card duel-card ${x.status}">
@@ -224,7 +226,7 @@ function duelCard(G, x) {
         (s) => `<tr class="${s.playerId === G.me.id ? "me" : ""}"><td><b>${esc(s.name)}</b>${s.style ? ` <span class="note">${esc(s.style)} trader</span>` : ""}<br><span class="note">power ${fmt(s.power)}</span></td><td>${callLine(s, x.status === "settled")}<br>${receiptChip(s.receipt)}</td><td class="num">${s.payout ? `+${fmt(s.payout)}` : ""}</td></tr>`,
       )
       .join("")}</tbody></table>
-    ${steelW ? `<p class="note">${icon("swords", 1)} ${esc(steelW.name)} won the fight${x.steel.pot ? ` and took ${fmt(x.steel.pot)} Might` : ""}.</p>` : ""}
+    ${steelW ? `<p class="note">${icon("swords", 1)} ${esc(steelW.name)} won the fight${x.steel.pot ? ` and took ${fmt(x.steel.pot)} Gold` : ""}.</p>` : ""}
     ${foresight ? `<p class="note">${icon("eye", 1)} ${foresight}</p>` : ""}
     ${x.seal ? `<p class="note">${icon("check", 1)} Result sealed: ${receiptChip(x.seal)} <span class="mono" title="${esc(x.hash ?? "")}">${esc((x.hash ?? "").slice(0, 12))}…</span></p>` : ""}
     <div class="row">${x.battle ? `<button class="btn btn-small" data-replay="${x.battle}">Watch the fight</button>` : ""}${x.status === "open" && x.challenger.playerId === G.me.id ? `<button class="btn btn-small btn-ghost" data-cancel="${x.id}">Cancel</button>` : ""}${x.status !== "open" && x.challenger.call ? `<button class="btn btn-small btn-ghost" data-verify="${x.id}">How to verify</button>` : ""}${devSettle}</div>
@@ -248,8 +250,8 @@ function mine(G) {
 function ranks() {
   const b = st.data.board;
   return b.length
-    ? `<table class="board"><thead><tr><th>Warlord</th><th class="num">Duels</th><th class="num">Steel</th><th class="num">Foresight</th><th class="num">Might won</th></tr></thead><tbody>${b
-        .map((r) => `<tr class="${r.me ? "me" : ""}"><td>${esc(r.name)}</td><td class="num">${r.duels}</td><td class="num">${r.steelWins}</td><td class="num">${r.foresightWins}</td><td class="num">${fmt(r.mightWon)}</td></tr>`)
+    ? `<table class="board"><thead><tr><th>Warlord</th><th class="num">Duels</th><th class="num">Steel</th><th class="num">Foresight</th><th class="num">Gold won</th></tr></thead><tbody>${b
+        .map((r) => `<tr class="${r.me ? "me" : ""}"><td>${esc(r.name)}</td><td class="num">${r.duels}</td><td class="num">${r.steelWins}</td><td class="num">${r.foresightWins}</td><td class="num">${fmt(r.goldWon)}</td></tr>`)
         .join("")}</tbody></table>`
     : `<p class="note">No duels yet. The first warlord to win one earns the Gladiator badge.</p>`;
 }
@@ -301,7 +303,7 @@ function wire(G, body) {
     b.addEventListener("click", (e) =>
       act(e.currentTarget, async () => {
         await api(`/api/colosseum/${b.dataset.cancel}/cancel`, { body: {} });
-        toast("Challenge cancelled. Your Might is back.", "good");
+        toast("Challenge cancelled. Your Gold is back.", "good");
         await Promise.all([G.refreshMe(), load(G, false)]);
         render(G);
       }),
@@ -382,7 +384,7 @@ function wire(G, body) {
       openBattle(G, r.battle, {
         arena: true,
         doneLabel: "Back to the Colosseum",
-        lootHtml: `<p class="note">${won ? `You won the fight${r.duel.steel.pot ? ` and ${fmt(r.duel.steel.pot)} Might` : ""}.` : "You lost the fight."} The foresight half goes to the better call when Gemini settles “${esc(r.duel.question)}”. Both calls were committed on Solana before the fight.</p>`,
+        lootHtml: `<p class="note">${won ? `You won the fight${r.duel.steel.pot ? ` and ${fmt(r.duel.steel.pot)} Gold` : ""}.` : "You lost the fight."} The foresight half goes to the better call when Gemini settles “${esc(r.duel.question)}”. Both calls were committed on Solana before the fight.</p>`,
         onDone: async () => {
           await G.refreshMe();
           openColosseum(G, { tab: "mine" });

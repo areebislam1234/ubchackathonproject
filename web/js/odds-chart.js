@@ -62,7 +62,7 @@ export function changeTag(bps) {
   return `<span class="chg ${c > 0 ? "up" : c < 0 ? "down" : ""}">${c > 0 ? "▲ +" : c < 0 ? "▼ −" : ""}${Math.abs(c)}¢</span>`;
 }
 
-/** Plain English for a YES price: what the market thinks, and what a 100-gold YES ticket pays. */
+/** Plain English for a YES price: what the market thinks, and what a 100-point YES ticket pays. */
 export function plainOdds(bps) {
   if (bps === null || bps === undefined) return "No price right now.";
   const c = Math.round(bps / 100);

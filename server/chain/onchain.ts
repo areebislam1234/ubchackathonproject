@@ -8,7 +8,10 @@
 // action instead produces the exact event the program would emit, labelled "local", so the board,
 // profiles and dossiers work before deployment and switch to on-chain data afterwards.
 //
-// Gold and Might are kept in step by a shadow ledger: what the chain holds for each player after
+// The deployed program has two tokens, Gold and Might. The game's Crystals live in the Might token, so
+// "might" in this file, the program and its events means Crystals. (Ability prices are the same.)
+//
+// Gold and Crystals are kept in step by a shadow ledger: what the chain holds for each player after
 // every queued instruction. Explicit actions (upgrades, ability unlocks, stakes) adjust it; a
 // settlement every 30 seconds mints or burns the remaining difference, netting many small changes.
 import { createHash } from "node:crypto";
@@ -31,7 +34,7 @@ export type QueueItem = {
   error?: string;
 };
 
-type Shadow = { gold: number; might: number; registered: boolean; growth?: { might: number; usd: number }; vaultYield?: number };
+type Shadow = { gold: number; might: number; registered: boolean }; // might = Crystals
 type OnchainState = {
   seq: number;
   queue: QueueItem[];
@@ -111,12 +114,11 @@ export function onRegister(p: Player) {
   ensureRegistered(p);
 }
 
-export function onUnitUpgrade(p: Player, unit: string, level: number, goldCost: number) {
+export function onUnitUpgrade(p: Player, unit: string, level: number) {
   if (p.bot) return;
   ensureRegistered(p);
-  const sh = shadowOf(p.id);
-  sh.gold -= goldCost;
-  enqueue("upgrade", { unit: P.unitIndex(unit), goldCost }, p.id, [{ name: "UnitUpgraded", data: { v: V, wallet: keyOf(p.id), unit: P.unitIndex(unit), level, drills: p.drills?.units?.[unit] ?? 0, gold_spent: goldCost } }]);
+  // paid in Crystals, which the next settlement burns: the program is asked for no Gold
+  enqueue("upgrade", { unit: P.unitIndex(unit), goldCost: 0 }, p.id, [{ name: "UnitUpgraded", data: { v: V, wallet: keyOf(p.id), unit: P.unitIndex(unit), level, drills: p.drills?.units?.[unit] ?? 0, gold_spent: 0 } }]);
 }
 
 export function onDrills(p: Player, unit: string, points: number) {
@@ -128,7 +130,7 @@ export function onDrills(p: Player, unit: string, points: number) {
 export function onAbilityUnlock(p: Player, ability: string, cost: number) {
   if (p.bot) return;
   ensureRegistered(p);
-  settle(p); // the burn needs the Might on-chain first (called before the game deducts the price)
+  settle(p); // the burn needs the Crystals on-chain first (called before the game deducts the price)
   shadowOf(p.id).might -= cost;
   const w = keyOf(p.id);
   const a = P.abilityIndex(ability);
@@ -154,35 +156,11 @@ export function onFormation(p: Player, f: { slots: ({ unit: string; n: number } 
   enqueue("formation", { formation, order }, p.id, [{ name: "FormationSet", data: { v: V, wallet: keyOf(p.id), formation, order } }]);
 }
 
-export function onYieldConverted(p: Player, usdc: number, might: number) {
-  if (p.bot) return;
-  ensureRegistered(p);
-  shadowOf(p.id).might += might;
-  const realized = (p.funds?.converted ?? 0) + (shadowOf(p.id).vaultYield ?? 0);
-  const w = keyOf(p.id);
-  enqueue("convert", { usdc, might }, p.id, [
-    { name: "MightMinted", data: { v: V, wallet: w, amount: might, reason: 0 } },
-    { name: "YieldConverted", data: { v: V, wallet: w, usdc, might, realized_total: realized } },
-  ]);
-}
-
 /**
- * SOL vault growth turned into Might (it accrues every price tick). Collected here and settled every
- * 30 seconds as one yield conversion, instead of a transaction per tick.
- */
-export function onVaultGrowth(p: Player, might: number, usdMicro: number) {
-  if (p.bot || might <= 0) return;
-  const sh = shadowOf(p.id);
-  sh.growth ??= { might: 0, usd: 0 };
-  sh.growth.might += might;
-  sh.growth.usd += usdMicro;
-}
-
-/**
- * Lock a player's Might (or Gold) in the vault for a duel or bounty. `key` names the stake. Call it
+ * Lock a player's Gold in the program's vault for a duel. `key` names the stake. Call it
  * right after the game took the amount from the player's balance.
  */
-export function onStake(p: Player, key: string, amount: number, memo: string, mint: "might" | "gold" = "might") {
+export function onStake(p: Player, key: string, amount: number, memo: string, mint: "might" | "gold" = "gold") {
   if (p.bot || amount <= 0) return;
   ensureRegistered(p);
   // the game already took the stake: settle as if it hadn't, so the chain holds it before escrow
@@ -257,7 +235,7 @@ export function onBattle(rec: BattleRecord, kind: "bounty" | "boss" | "duel" | "
 }
 const NO_KEY = "11111111111111111111111111111111";
 
-/** Net Gold and Might into the chain: mint or burn the difference from the shadow ledger. */
+/** Net Gold and Crystals into the chain: mint or burn the difference from the shadow ledger. */
 export function settle(p: Player, mightOffset = 0, goldOffset = 0) {
   if (p.bot) return;
   const sh = shadowOf(p.id);
@@ -268,29 +246,18 @@ export function settle(p: Player, mightOffset = 0, goldOffset = 0) {
     sh.gold += dg;
     enqueue("gold", { delta: dg, reason: "net" }, p.id, [{ name: "GoldSettled", data: { v: V, wallet: w, delta: dg, balance: sh.gold, reason: sh.gold === dg ? "migration" : "net" } }]);
   }
-  // vault growth since the last settlement goes on-chain as realized yield, not as a generic mint
-  if (sh.growth && sh.growth.might > 0) {
-    const g = sh.growth;
-    sh.growth = { might: 0, usd: 0 };
-    sh.might += g.might;
-    sh.vaultYield = (sh.vaultYield ?? 0) + g.usd;
-    enqueue("convert", { usdc: g.usd, might: g.might }, p.id, [
-      { name: "MightMinted", data: { v: V, wallet: w, amount: g.might, reason: 0 } },
-      { name: "YieldConverted", data: { v: V, wallet: w, usdc: g.usd, might: g.might, realized_total: (p.funds?.converted ?? 0) + sh.vaultYield } },
-    ]);
-  }
-  const dm = Math.floor(p.might ?? 0) + mightOffset - sh.might;
+  const dm = Math.floor(p.crystals) + mightOffset - sh.might;
   if (dm > 0) {
     sh.might += dm;
     enqueue("might", { amount: dm, reason: 3 }, p.id, [{ name: "MightMinted", data: { v: V, wallet: w, amount: dm, reason: sh.might === dm ? 2 : 3 } }]);
   } else if (dm < 0) {
-    // Might left the game outside an explicit action (a refund correction or dev tool): burn it
+    // Crystals spent on troops, unit levels and buildings: burn them
     sh.might += dm;
     enqueue("mightburn", { amount: -dm, reason: 2 }, p.id, [{ name: "MightBurned", data: { v: V, wallet: w, amount: -dm, reason: 2 } }]);
   }
 }
 
-/** Every 30 seconds: settle every registered player's net Gold and Might. */
+/** Every 30 seconds: settle every registered player's net Gold and Crystals. */
 export function settleAll() {
   for (const p of Object.values(db.data.players)) if (!p.bot) {
     ensureRegistered(p);

@@ -152,10 +152,10 @@ export const unitMult = (level) => 1 + 0.12 * (Math.max(1, level) - 1);
 
 // ── Fortress ──────────────────────────────────────────────────────────
 export const BUILDINGS = {
-  keep: { name: "Keep", desc: "Your fortress. Other buildings can rise at most one level above it. Upgrading it takes Crystals, which come only from well-calibrated predictions.", max: 5 },
+  keep: { name: "Keep", desc: "Your fortress. Other buildings can rise at most one level above it. Raising it costs the most Crystals.", max: 5 },
   barracks: { name: "Barracks", desc: "Unlocks unit types and sets how big your army can be.", max: 5 },
   training: { name: "Training Grounds", desc: "Sets the highest level your units can train to. Each unit level adds 12% HP and damage.", max: 5 },
-  vault: { name: "Vault", desc: "Stores gold. Gold above capacity is lost.", max: 5 },
+  vault: { name: "Vault", desc: "Stores Crystals. Crystals earned above its capacity are lost. Gold has no limit.", max: 5 },
   towers: { name: "Watchtowers", desc: "Archer towers that defend you when rivals attack you inside a bounty.", max: 5 },
   trophy: { name: "Trophy Room", desc: "Badges, bounty placements and the collectibles minted to your Solana wallet.", max: 1 },
 };
@@ -163,15 +163,15 @@ export function upgradeCost(building, level) {
   // cost to go from `level` to `level + 1`
   switch (building) {
     case "keep":
-      return { gold: 300 * level, crystals: 40 * level };
+      return { crystals: 300 * level };
     case "barracks":
-      return { gold: 150 * level };
+      return { crystals: 150 * level };
     case "training":
-      return { gold: 180 * level };
+      return { crystals: 180 * level };
     case "vault":
-      return { gold: 120 * level };
+      return { crystals: 120 * level };
     case "towers":
-      return { gold: 160 * level };
+      return { crystals: 160 * level };
     default:
       return null;
   }
@@ -183,8 +183,8 @@ export const unlockedUnits = (barracks) => UNIT_KEYS.filter((k) => UNITS[k].unlo
 export const housingOf = (army) => UNIT_KEYS.reduce((s, k) => s + (army[k] ?? 0) * UNITS[k].housing, 0);
 
 export const START = {
-  gold: 500,
-  crystals: 0,
+  gold: 0, // Gold is only ever bought or won from other players
+  crystals: 500,
   buildings: { keep: 1, barracks: 1, training: 1, vault: 1, towers: 1, trophy: 1 },
   army: { infantry: 6, archer: 4, tank: 0, cavalry: 0, siege: 0, support: 0 },
   unitLevels: { infantry: 1, archer: 1, tank: 1, cavalry: 1, siege: 1, support: 1 },
@@ -192,11 +192,15 @@ export const START = {
 
 // ── Bounties ──────────────────────────────────────────────────────────
 // Placement index: 0 = 1st, 1 = 2nd, 2 = 3rd, 3 = everyone else.
+// Common bounties are free and pay Crystals. Rare and Epic cost Gold: their prizes are the entry
+// fees real players put in (entryPot), and `stake` is the most each place may bet on the question.
 export const TIERS = {
-  common: { name: "Common", entry: 40, maxPlayers: 8, minKeep: 1, gold: [220, 130, 80, 30], stake: [200, 120, 80, 0], trophies: [30, 20, 10, 3], guardian: 1 },
-  rare: { name: "Rare", entry: 90, maxPlayers: 10, minKeep: 1, gold: [420, 260, 160, 50], stake: [350, 220, 140, 0], trophies: [45, 30, 15, 4], guardian: 2 },
-  epic: { name: "Epic", entry: 160, maxPlayers: 12, minKeep: 2, gold: [700, 420, 260, 80], stake: [600, 360, 240, 0], trophies: [70, 45, 25, 6], guardian: 3 },
+  common: { name: "Common", entry: 0, maxPlayers: 8, minKeep: 1, crystals: [220, 130, 80, 30], stake: [0, 0, 0, 0], trophies: [30, 20, 10, 3], guardian: 1 },
+  rare: { name: "Rare", entry: 90, maxPlayers: 10, minKeep: 1, crystals: [0, 0, 0, 0], stake: [350, 220, 140, 70], trophies: [45, 30, 15, 4], guardian: 2 },
+  epic: { name: "Epic", entry: 160, maxPlayers: 12, minKeep: 2, crystals: [0, 0, 0, 0], stake: [600, 360, 240, 120], trophies: [70, 45, 25, 6], guardian: 3 },
 };
+/** Crystals for destroying the whole enemy army in one bounty attack (scaled by destruction). */
+export const BATTLE_LOOT = { common: 40, rare: 70, epic: 110 };
 export const FEATURED_BONUS = 1.5;
 export const ATTACKS_PER_BOUNTY = 3;
 export const DEFENSE_POINTS = 60;
@@ -205,7 +209,7 @@ export function rewardsFor(tier, rank, featured = false) {
   const t = TIERS[tier];
   const i = placeIndex(rank);
   const m = featured ? FEATURED_BONUS : 1;
-  return { gold: Math.round(t.gold[i] * m), stakeCap: Math.round(t.stake[i] * m), trophies: t.trophies[i] };
+  return { crystals: Math.round(t.crystals[i] * m), stakeCap: Math.round(t.stake[i] * m), trophies: t.trophies[i] };
 }
 
 /** NPC guardian army for a tier (used when a bounty has nobody else to fight). */
@@ -350,12 +354,12 @@ export function bossArmy(key) {
 }
 
 // ── Army upgrades ─────────────────────────────────────────────────────
-// Gold buys the numbers: troops, unit levels (+12% HP and damage per level) and buildings.
-// Might buys new tricks: permanent class abilities that change how a battle plays.
+// Crystals buy everything: troops, unit levels (+12% HP and damage per level), buildings, and
+// permanent class abilities that change how a battle plays.
 // Drills (from bosses) add a small, capped stat bonus on top.
 
 /**
- * Class abilities, unlocked once with Might. A warlord brings up to MAX_LOADOUT into each battle;
+ * Class abilities, unlocked once with Crystals (the on-chain program charges the same prices). A warlord brings up to MAX_LOADOUT into each battle;
  * an ability only does something when that class is on the field.
  */
 export const ABILITIES = {
@@ -375,22 +379,74 @@ export const MAX_LOADOUT = 2;
 /** Keep only real abilities, at most MAX_LOADOUT, no repeats. */
 export const cleanLoadout = (list) => [...new Set((Array.isArray(list) ? list : []).filter((k) => k in ABILITIES))].slice(0, MAX_LOADOUT);
 
-// Mastery (+3% HP and damage per rank, bought with Might) was replaced by abilities. These numbers
+// Mastery (+3% HP and damage per rank, once bought with Might) was replaced by abilities. These numbers
 // are kept only to refund what players had already spent.
 export const LEGACY_MASTERY = { maxRank: 20, baseCost: 25, costGrowth: 1.18 };
-/** Might that Mastery rank r cost (legacy, for refunds). */
+/** What Mastery rank r cost (legacy, for refunds). */
 export const masteryCost = (rank) => Math.round(LEGACY_MASTERY.baseCost * LEGACY_MASTERY.costGrowth ** (rank - 1));
 
-// ── The yield economy ─────────────────────────────────────────────────
-// Players deposit USDC, invest it in coins at real market prices, and convert realized gains (never
-// principal) into Might, which buys Mastery. All amounts on the server are integer micro-USDC.
-export const ECONOMY = {
-  mightPerUsdc: 100, // Might for each 1 USDC of realized yield converted
-  coins: ["BTC", "ETH", "SOL", "XRP", "DOGE", "HYPE"],
-  minTradeUsdc: 1,
-  feeBps: 0, // trade fee in basis points
-  minWithdrawUsdc: 1,
+// ── Gold ──────────────────────────────────────────────────────────────
+// Gold is bought with a wallet and bet against other players. The game never creates it as a prize:
+// everything paid out was put in by players, less the game's cut. Whole units only, and every
+// helper below accounts for each unit, so paid out + cut always equals what went in.
+export const GOLD = {
+  perUsd: 100, // 100 Gold = $1
+  minBuy: 100,
+  maxBuy: 10000, // per purchase
+  cutBps: 500, // the game's 5%
+  minPlayers: 2, // real players a Gold bounty needs; with fewer, entries are refunded
+  split: [50, 30, 20], // % of the pot for the top three real players
 };
+const cutOf = (amount) => Math.floor((amount * GOLD.cutBps) / 10000);
+
+/** Split a Gold bounty's entry fees among the top real players. Empty places go to 1st. */
+export function entryPot(pot, players) {
+  const places = Math.min(players, GOLD.split.length);
+  if (places < 1) return { pot, cut: 0, prizes: [] };
+  const share = GOLD.split.slice(0, places);
+  share[0] += GOLD.split.slice(places).reduce((a, b) => a + b, 0);
+  const net = pot - cutOf(pot);
+  const prizes = share.map((s) => Math.floor((net * s) / 100));
+  return { pot, cut: pot - prizes.reduce((a, b) => a + b, 0), prizes }; // rounding goes to the cut
+}
+
+/**
+ * Settle a betting pool: the winning side shares the pool, less the cut, in proportion to each bet.
+ * If only one side was backed (or the market was voided) every bet is refunded. The cut never eats
+ * into winners' own bets, so a right call never pays back less than it cost.
+ * bets: [{ id, side, stake }]. Returns { pool, cut, refunded, payouts: { id: gold } }.
+ */
+export function betPool(bets, outcome) {
+  const sum = (list) => list.reduce((s, b) => s + b.stake, 0);
+  const pool = sum(bets);
+  const winners = bets.filter((b) => b.side === outcome);
+  const won = sum(winners);
+  const payouts = {};
+  if ((outcome !== "yes" && outcome !== "no") || !won || won === pool) {
+    for (const b of bets) payouts[b.id] = b.stake;
+    return { pool, cut: 0, refunded: true, payouts };
+  }
+  const net = pool - Math.min(cutOf(pool), pool - won);
+  let paid = 0;
+  for (const b of bets) {
+    payouts[b.id] = b.side === outcome ? Math.floor((net * b.stake) / won) : 0;
+    paid += payouts[b.id];
+  }
+  return { pool, cut: pool - paid, refunded: false, payouts };
+}
+
+/** What a bet would pay if it won and nobody else bet, given the Gold already on each side. */
+export function betEstimate(side, stake, yes, no) {
+  if (!(stake > 0)) return 0;
+  const other = side === "yes" ? "no" : "yes";
+  const bets = [{ id: "me", side, stake }, { id: "same", side, stake: side === "yes" ? yes : no }, { id: "other", side: other, stake: side === "yes" ? no : yes }];
+  return betPool(bets, side).payouts.me;
+}
+
+/** Crystals for beating a boss, by tier, and the most a warlord can earn from bosses per day (UTC). */
+export const BOSS_CRYSTALS = { common: 25, rare: 75, epic: 200, legendary: 500 };
+export const BOSS_CRYSTALS_DAILY = 600;
+
 export const DRILLS = {
   perPoint: 0.005, // +0.5% HP and damage per point on one unit type
   maxPerUnit: 30, // up to +15% per unit type
@@ -407,8 +463,8 @@ export const MATERIALS = {
   iron: { name: "Iron Ingots", desc: "Bands, hinges and arrowheads." },
 };
 export const MATERIAL_KEYS = Object.keys(MATERIALS);
-/** Each material spent takes this much gold off a building upgrade, up to MATERIAL_MAX_SHARE of it. */
-export const MATERIAL_GOLD_VALUE = 20;
+/** Each material spent takes this many Crystals off a building upgrade, up to MATERIAL_MAX_SHARE of it. */
+export const MATERIAL_VALUE = 20;
 export const MATERIAL_MAX_SHARE = 0.5;
 
 /** Permanent passive bonuses. `minTier` is the weakest boss tier that can drop it. */
@@ -447,11 +503,11 @@ export function relicEffects(relics = {}) {
 }
 /** Vault capacity including relic bonuses. */
 export const vaultCapWith = (vault, fx) => Math.round(vaultCapacity(vault) * (1 + (fx?.vault ?? 0)));
-/** How many materials an upgrade can use and the gold they save. */
-export function materialDiscount(goldCost, have) {
-  const max = Math.floor(((goldCost ?? 0) * MATERIAL_MAX_SHARE) / MATERIAL_GOLD_VALUE);
+/** How many materials an upgrade can use and the Crystals they save. */
+export function materialDiscount(cost, have) {
+  const max = Math.floor(((cost ?? 0) * MATERIAL_MAX_SHARE) / MATERIAL_VALUE);
   const use = Math.max(0, Math.min(max, have ?? 0));
-  return { materials: use, gold: use * MATERIAL_GOLD_VALUE };
+  return { materials: use, crystals: use * MATERIAL_VALUE };
 }
 
 const tierIndex = (t) => BOSS_TIER_KEYS.indexOf(t);
@@ -465,7 +521,7 @@ function weighted(rnd, weights) {
 
 /**
  * Roll a boss's loot: drill points (a minor army upgrade), sometimes a relic, sometimes an
- * intelligence report. Bosses give no gold or items. Pure: the same rnd sequence gives the same loot.
+ * intelligence report. Bosses also give Crystals (BOSS_CRYSTALS), never Gold. Pure: the same rnd sequence gives the same loot.
  * `owned` relics are skipped so a relic drop is always something new (no relic if all are owned).
  * `forceIntel` (dev tools) guarantees an intel drop of that rarity.
  * @param {string} tier
@@ -492,7 +548,6 @@ export function rollLoot(tier, rnd, { owned = {}, forceIntel = null } = {}) {
 export function sidePriceBps(side, yesBidBps, yesAskBps) {
   return side === "yes" ? yesAskBps : 10000 - yesBidBps;
 }
-export const payoutFor = (stake, priceBps) => Math.floor((stake * 10000) / Math.max(1, priceBps));
 /** Brier score (0 best, 1 worst) of a confidence in the chosen side. */
 export function brier(side, confBps, outcome) {
   const pYes = side === "yes" ? confBps / 10000 : 1 - confBps / 10000;
@@ -515,30 +570,29 @@ export const BADGES = {
   "giant-killer": { name: "Giant Killer", desc: "Defeat a Legendary boss.", icon: "sword" },
   "relic-hunter": { name: "Relic Hunter", desc: "Own 3 relics.", icon: "chest" },
   spymaster: { name: "Spymaster", desc: "Collect 10 intelligence reports.", icon: "scroll" },
-  "first-profit": { name: "First Profit", desc: "Realize a gain on an investment.", icon: "coin" },
+  "first-profit": { name: "First Profit", desc: "Win Gold on a prediction bet.", icon: "coin" },
   "master-at-arms": { name: "Master-at-Arms", desc: "Unlock 5 class abilities.", icon: "helmet" },
   gladiator: { name: "Gladiator", desc: "Win a Colosseum duel.", icon: "swords" },
 };
 
-// ── The Colosseum: 1v1 duels for Might ────────────────────────────────
-// Both warlords put up the same Might and make a call on the same live Gemini market. The armies
+// ── The Colosseum: 1v1 duels for Gold ────────────────────────────────
+// Both warlords put up the same Gold and make a call on the same live Gemini market. The armies
 // fight at once: the winner takes the steel half of the pot. The other half waits for Gemini to
 // settle the market and goes to the better-calibrated call (lower Brier score); a tie splits it.
 export const COLOSSEUM = {
-  maxStake: 5000, // Might per side
-  burnBps: 500, // 5% of the pot is burned so Might doesn't inflate
-  steelShare: 0.5, // of the pot after the burn; the rest is the foresight half
+  maxStake: 1000, // Gold per side
+  steelShare: 0.5, // of the pot after the cut; the rest is the foresight half
   openPerPlayer: 3, // open challenges at once
-  botAcceptSec: 25, // a rival warlord accepts an untaken challenge after this long
+  botAcceptSec: 25, // a rival warlord accepts an untaken free challenge (they never play for Gold) after this long
   minConfBps: 5000,
   maxConfBps: 9900,
 };
-/** Split a duel pot: [steel half, foresight half, burned]. */
+/** Split a duel pot: [steel half, foresight half, the game's cut]. */
 export function duelPot(stake) {
   const pot = stake * 2;
-  const burned = Math.floor((pot * COLOSSEUM.burnBps) / 10000);
-  const steel = Math.floor((pot - burned) * COLOSSEUM.steelShare);
-  return { pot, burned, steel, foresight: pot - burned - steel };
+  const cut = cutOf(pot);
+  const steel = Math.floor((pot - cut) * COLOSSEUM.steelShare);
+  return { pot, cut, steel, foresight: pot - cut - steel };
 }
 export const BADGE_IDS = Object.keys(BADGES);
 

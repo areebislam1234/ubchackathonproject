@@ -1,4 +1,4 @@
-// Class abilities: unlocked once with Might, up to MAX_LOADOUT brought into each battle.
+// Class abilities: unlocked once with Crystals, up to MAX_LOADOUT brought into each battle.
 // Used by the Army screen (unlock and choose the saved loadout) and attack prep (this fight only).
 import { ABILITIES, ABILITY_KEYS, CLASSES, MAX_LOADOUT, UNIT_CLASS } from "/shared/rules.js";
 import { api } from "../api.js";
@@ -12,7 +12,6 @@ const classOpen = (m, cls) => (m.derived?.unlocked ?? []).some((u) => UNIT_CLASS
 /** The Abilities panel for the Army screen. */
 export function abilityPanel(m) {
   const ab = m.abilities ?? { unlocked: [], loadout: [] };
-  const might = m.might ?? 0;
   const cards = CLASS_ORDER.map((cls) => {
     const keys = ABILITY_KEYS.filter((k) => ABILITIES[k].cls === cls);
     const open = classOpen(m, cls);
@@ -24,13 +23,13 @@ export function abilityPanel(m) {
         const btn = have
           ? `<button class="btn btn-small ${brought ? "btn-gold" : "btn-ghost"}" data-ab="bring:${k}" aria-pressed="${brought}" ${!brought && ab.loadout.length >= MAX_LOADOUT ? "title='Leave another ability first'" : ""}>${brought ? "Bringing" : "Bring"}</button>`
           : open
-            ? `<button class="btn btn-crystal btn-small" data-ab="unlock:${k}" ${might >= a.cost ? "" : "disabled"}>Unlock<span class="cost">${fmt(a.cost)} Might</span></button>`
+            ? `<button class="btn btn-crystal btn-small" data-ab="unlock:${k}" ${m.crystals >= a.cost ? "" : "disabled"}>Unlock<span class="cost">${fmt(a.cost)}◆</span></button>`
             : `<span class="note">Needs a ${esc(CLASSES[cls]?.name ?? cls)} unit</span>`;
         return `<div class="ab-card ${have ? "have" : ""} ${brought ? "on" : ""}"><div class="row spread"><b>${esc(a.name)}</b>${btn}</div><span class="stats">${esc(a.desc)}</span><span class="note">Answer: ${esc(a.counter)}</span></div>`;
       })
       .join("")}</div>`;
   }).join("");
-  return `<div class="coach">${icon("bolt", 2)} <b>Abilities</b>: Might buys new tricks, not bigger numbers. Unlock class abilities once, then bring up to <b>${MAX_LOADOUT}</b> into each battle (they also defend you inside bounties). An ability only works if that class is on the field. You have <b>${fmt(might)}</b> Might; get more in the Treasury (T). Gold pays for troops, levels and buildings.</div>
+  return `<div class="coach">${icon("bolt", 2)} <b>Abilities</b>: new tricks, not bigger numbers. Unlock class abilities once, then bring up to <b>${MAX_LOADOUT}</b> into each battle (they also defend you inside bounties). An ability only works if that class is on the field. You have <b>${fmt(m.crystals)}</b> Crystals.</div>
     <div class="ab-grid">${cards}</div>`;
 }
 
@@ -60,7 +59,7 @@ export function bindAbilityPanel(G, body, rerender) {
 /** Loadout chips for attack prep: returns the current pick and calls onChange on toggle. */
 export function loadoutChips(m, picked) {
   const ab = m.abilities ?? { unlocked: [] };
-  if (!ab.unlocked.length) return `<h3>Abilities</h3><p class="note">No abilities yet. Unlock them with Might in the Army screen (R).</p>`;
+  if (!ab.unlocked.length) return `<h3>Abilities</h3><p class="note">No abilities yet. Unlock them with Crystals in the Army screen (R).</p>`;
   return `<h3>Abilities <span class="note">(bring up to ${MAX_LOADOUT})</span></h3><div class="chips">${ab.unlocked
     .map((k) => `<button class="chip" data-abl="${k}" aria-pressed="${picked.includes(k)}" title="${esc(ABILITIES[k].desc)}">${esc(ABILITIES[k].name)}</button>`)
     .join("")}</div>`;

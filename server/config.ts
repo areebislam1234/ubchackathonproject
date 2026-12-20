@@ -26,8 +26,14 @@ export const env = {
   bountyActiveSec: num(process.env.BOUNTY_ACTIVE_SECONDS, IS_LOCAL ? 240 : 900),
   bountyTarget: num(process.env.BOUNTY_TARGET, 14),
   bots: str(process.env.BOTS, "on") !== "off",
-  // Dev panel (edit gold, levels, spawn/settle bounties…). On for demos; DEV_TOOLS=off to hide it.
-  devTools: str(process.env.DEV_TOOLS, "on") !== "off",
+  // How long after a question is revealed Gold bets are taken.
+  betWindowSec: num(process.env.BET_WINDOW_SECONDS, 600),
+  // Buying Gold with SOL. GOLD_SHOP=off closes it. GOLD_TREASURY: where payments go (default: the game's wallet).
+  goldShop: str(process.env.GOLD_SHOP, "on") !== "off",
+  goldTreasury: str(process.env.GOLD_TREASURY),
+  // Dev panel (edit Gold, levels, spawn/settle bounties…). It hands out Gold, so it's on for local
+  // play but off on a production host unless DEV_TOOLS=on.
+  devTools: str(process.env.DEV_TOOLS, process.env.NODE_ENV === "production" ? "off" : "on") !== "off",
   // Intelligence reports from live public data (ESPN, GDELT, World Bank, Open-Meteo, Gemini, QuickNode).
   // INTEL=off uses clearly labelled sample data only.
   intel: str(process.env.INTEL, "on") !== "off",

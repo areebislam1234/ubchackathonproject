@@ -3,10 +3,10 @@
 import { BADGES } from "../../shared/rules.js";
 import { db, feed, type ChainEvent, type NetworkSample } from "../db";
 import { badgeMints, MEMO_PREFIX } from "./solana";
-import { confirmWithdrawal, creditDeposit } from "../funds";
+import { noteStrayUsdc } from "../legacy";
 import { applyDuelMemo } from "../colosseum";
 import { ingestTransaction } from "./indexer";
-import { applyVaultMemo } from "../vault";
+import { applyGoldMemo } from "../goldshop";
 
 export type StreamEvent = {
   signature: string;
@@ -70,10 +70,9 @@ export function applyEvents(events: StreamEvent[]) {
     if (chain.processed[e.signature]) continue; // duplicate or redelivery
     chain.processed[e.signature] = Date.now();
     const rec: ChainEvent = { signature: e.signature, slot: e.slot, blockTime: e.blockTime, memos: e.memos, badges: e.badges, receivedAt: Date.now() };
-    // USDC deposits: credited once, here, after the webhook's signature check and this dedupe
     // Fortune Front program events: decoded and indexed (the indexer de-duplicates per event too)
     if (Array.isArray(e.programLogs) && e.programLogs.length) ingestTransaction(e.signature, e.slot, e.blockTime, e.programLogs.map(String));
-    for (const d of e.deposits ?? []) if (d.amount > 0 && Number.isInteger(d.amount)) creditDeposit({ signature: e.signature, from: d.from ?? "", usdc: d.amount, refs: Array.isArray(d.keys) ? d.keys.map(String) : [] });
+    for (const d of e.deposits ?? []) if (d.amount > 0 && Number.isInteger(d.amount)) noteStrayUsdc({ signature: e.signature, from: d.from ?? "", usdc: d.amount }); // an old deposit link
     chain.events.push(rec);
     applied++;
     for (const m of e.memos) {
@@ -88,12 +87,10 @@ export function applyEvents(events: StreamEvent[]) {
           st.signature = e.signature;
           feed({ kind: "chain", text: `Solana: ${p.name}'s ${(BADGES as any)[badge]?.name ?? badge} badge confirmed (slot ${e.slot})`, signature: e.signature, player: p.id });
         }
-      } else if (parts[2] === "vault") {
-        applyVaultMemo(parts.slice(3), e.signature); // SOL vault deposits, seen on-chain by the Stream
+      } else if (parts[2] === "gold") {
+        applyGoldMemo(parts.slice(3), e.signature); // Gold purchases, seen on-chain by the Stream
       } else if (parts[2] === "call" || parts[2] === "duel") {
         applyDuelMemo(parts[2], parts.slice(3), e.signature, e.slot); // Colosseum odds receipts and results
-      } else if (parts[2] === "withdraw") {
-        confirmWithdrawal(e.signature);
       } else if (parts[2] === "result") {
         const [bountyId, hash] = [parts[3], parts[4]];
         const b = db.data.bounties[bountyId];

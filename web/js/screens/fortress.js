@@ -22,10 +22,10 @@ export function openFortress(G, focus) {
     "fortress",
     `
     <h2>Your Fortress</h2>
-    <p class="sub">Gold builds walls and armies. Crystals, earned only from well-calibrated predictions, raise the Keep, and the Keep caps everything else at one level above it.</p>
+    <p class="sub">Crystals build walls and armies. You earn them from bosses, battles, free bounties and good predictions. The Keep caps every other building at one level above it.</p>
     <canvas class="fort-scene" id="fort" width="${SW * 3}" height="${SH * 3}" aria-label="Your fortress. Click a building."></canvas>
-    <div class="row spread" style="margin:10px 0 4px"><span class="note">${icon("coin", 2)} ${fmt(m.gold)} / ${fmt(m.derived.vaultCap)} gold · ${icon("crystal", 2)} ${fmt(m.crystals)} crystals</span><span class="note">Click a building to focus it</span></div>
-    ${m.derived.materials ? `<label class="row note" style="gap:6px;margin:4px 0"><input type="checkbox" id="use-mats" ${useMats ? "checked" : ""}/> Use building materials from your Bag (${fmt(m.derived.materials)} left): each takes 20 gold off, up to half the price</label>` : ""}
+    <div class="row spread" style="margin:10px 0 4px"><span class="note">${icon("crystal", 2)} ${fmt(m.crystals)} / ${fmt(m.derived.vaultCap)} Crystals</span><span class="note">Click a building to focus it</span></div>
+    ${m.derived.materials ? `<label class="row note" style="gap:6px;margin:4px 0"><input type="checkbox" id="use-mats" ${useMats ? "checked" : ""}/> Use building materials from your Bag (${fmt(m.derived.materials)} left): each takes 20 Crystals off, up to half the price</label>` : ""}
     <div class="cards" id="bcards">${Object.keys(BUILDINGS).map((k) => card(G, k)).join("")}</div>
   `,
   );
@@ -47,7 +47,7 @@ export function openFortress(G, focus) {
       act(e.currentTarget, async () => {
         const r = await api("/api/fortress/upgrade", { body: { building: btn.dataset.up, useMaterials: useMats && m.derived.materials > 0 } });
         sfx("upgrade");
-        toast(`${BUILDINGS[r.building].name} is now level ${r.level}${r.materialsUsed ? ` · ${r.materialsUsed} materials saved ${r.materialsUsed * 20} gold` : ""}`, "good");
+        toast(`${BUILDINGS[r.building].name} is now level ${r.level}${r.materialsUsed ? ` · ${r.materialsUsed} materials saved ${r.materialsUsed * 20} Crystals` : ""}`, "good");
         await G.refreshMe();
         selected = r.building;
         openFortress(G);
@@ -69,7 +69,7 @@ function effect(k, lvl) {
     case "training":
       return `Units train up to level ${lvl}`;
     case "vault":
-      return `Holds ${fmt(vaultCapacity(lvl))} gold`;
+      return `Holds ${fmt(vaultCapacity(lvl))} Crystals`;
     case "towers":
       return `${lvl} watchtower${lvl > 1 ? "s" : ""} defend you in bounties`;
     default:
@@ -83,15 +83,15 @@ function card(G, k) {
   const lvl = m.buildings[k] ?? 1;
   const base = m.derived.nextCosts[k];
   const disc = useMats ? m.derived.materialDiscount?.[k] : null;
-  const cost = base && disc?.materials ? { ...base, gold: base.gold - disc.gold } : base;
+  const cost = base && disc?.materials ? { crystals: base.crystals - disc.crystals } : base;
   const capped = k !== "keep" && k !== "trophy" && lvl >= m.buildings.keep + 1;
-  const afford = cost && m.gold >= (cost.gold ?? 0) && m.crystals >= (cost.crystals ?? 0);
+  const afford = cost && m.crystals >= cost.crystals;
   const btn =
     k === "trophy"
       ? `<button class="btn btn-gold btn-small" data-trophy>Open the Trophy Room</button>`
       : !cost
         ? `<span class="note">Max level</span>`
-        : `<button class="btn ${k === "keep" ? "btn-crystal" : "btn-go"} btn-small" data-up="${k}" ${afford && !capped ? "" : "disabled"}>Upgrade<span class="cost">${disc?.materials ? `<s>${fmt(base.gold)}</s> ` : ""}${cost.gold ? `${fmt(cost.gold)}g` : ""}${cost.crystals ? ` + ${cost.crystals}◆` : ""}${disc?.materials ? ` + ${disc.materials}▣` : ""}</span></button>${capped ? `<span class="note">Raise the Keep first</span>` : ""}`;
+        : `<button class="btn ${k === "keep" ? "btn-crystal" : "btn-go"} btn-small" data-up="${k}" ${afford && !capped ? "" : "disabled"}>Upgrade<span class="cost">${disc?.materials ? `<s>${fmt(base.crystals)}</s> ` : ""}${fmt(cost.crystals)}◆${disc?.materials ? ` + ${disc.materials}▣` : ""}</span></button>${capped ? `<span class="note">Raise the Keep first</span>` : ""}`;
   return `<div class="card" data-card="${k}" style="${selected === k ? "border-color:var(--wood-d);background:#fdf0c4" : ""}">
     <div class="row spread"><h4>${esc(def.name)}</h4><span class="tag">${k === "trophy" ? "" : `Lv ${lvl}/${def.max}`}</span></div>
     <span class="stats">${esc(def.desc)}</span>

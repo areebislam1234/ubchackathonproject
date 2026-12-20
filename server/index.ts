@@ -7,19 +7,18 @@ import { PALETTE, SPRITES } from "../shared/sprites.js";
 import { verifyStreamSignature } from "../shared/hmac";
 import { IS_LOCAL, NETWORK, ROOT, env, explorerAddress, explorerTx, geminiBaseUrl } from "./config";
 import { db, type Player } from "./db";
-import { GameError, assignDrill, bySession, disband, logout, markExplored, onBadge, playerView, refundMastery, register, sendHome, setFormation, setLoadout, unlockAbility, signIn, train, upgradeBuilding, upgradeUnit } from "./players";
+import { GameError, assignDrill, bySession, disband, logout, markExplored, onBadge, playerView, register, sendHome, setFormation, setLoadout, unlockAbility, signIn, train, upgradeBuilding, upgradeUnit } from "./players";
 import { assignHome, attack, battle, bountyFor, devEnd, devList, devSpawn, devStart, discover, enter, gemini, globalLeaderboard, mapFor, onSeal, opponents, predict, recall, spawnHot, tick, world } from "./bounties";
 import { acceptChallenge, cancelChallenge, colosseumTick, colosseumView, devBotAccept, duelById, issueChallenge, onReceipt } from "./colosseum";
-import { accrueAll, airdrop, devSetPrice, prepareDeposit, submitDeposit, vaultSummary, vaultTick, vaultView, withdrawSol } from "./vault";
+import { airdrop, prepareGold, shopView, submitGold } from "./goldshop";
+import { withdrawLegacy } from "./legacy";
+import { devSetPrice } from "./price";
+import { migrateSave } from "./migrate";
 import { fightLog } from "./fightlog";
 import { crierLog, crierTick, flushOdds, marketList, movers, oddsSeries, oddsTick, onHotMarket, sampleNow, windowMs } from "./odds";
 import { clearCombat, grantBadge, resetProgress, revealAll, setPlayer } from "./dev";
 import { challenge, devNextIntel, discoverLairs, lairView, lairsFor } from "./bosses";
 import { intelList, reportView, resumeCompiling } from "./intel/reports";
-import { buy, convert, devCredit, fundsView, newDepositReference, quotes, sell, setWithdrawSender, withdraw } from "./funds";
-import { depositTarget, sendUsdc, solanaPayUrl, treasuryBalance } from "./chain/usdc";
-
-setWithdrawSender(sendUsdc);
 import { badgeMints, chainStatus, claimAll, holdingsFor, linkWallet, loadAuthority, mintBadge, postReceipt, sealResults, unlinkWallet, verifyWalletSignature, walletChallenge } from "./chain/solana";
 import { applyEvents, applyNetwork, extractEvents, extractNetwork } from "./chain/stream";
 import { encodePng } from "./png";
@@ -117,7 +116,7 @@ app.get(
       .sort((a, b) => b.predictions[p.id].at - a.predictions[p.id].at)
       .slice(0, 20)
       .map((b) => ({ bounty: b.id, question: b.question, status: b.status, ...b.predictions[p.id] }));
-    return { ...playerView(p), vault: vaultSummary(p), onchain: holdingsFor(p.wallet?.address), predictions };
+    return { ...playerView(p), onchain: holdingsFor(p.wallet?.address), predictions };
   }),
 );
 app.post(
@@ -162,12 +161,13 @@ app.get("/api/odds/movers", auth, wrap((req) => ({ window: windowMs(req.query.wi
 app.get("/api/odds/markets", auth, wrap(() => ({ markets: marketList(), now: Date.now() })));
 app.get("/api/odds/:market", auth, wrap((req) => oddsSeries(String(req.params.market), windowMs(req.query.window))));
 
-// ── The SOL vault: deposit SOL, earn Might as its price rises ─────────
-app.get("/api/vault", auth, wrap((req) => vaultView(req.player)));
-app.post("/api/vault/deposit/prepare", auth, wrap((req) => prepareDeposit(req.player, req.body?.sol)));
-app.post("/api/vault/deposit/submit", auth, wrap((req) => submitDeposit(req.player, req.body ?? {})));
-app.post("/api/vault/withdraw", auth, wrap((req) => withdrawSol(req.player, req.body ?? {})));
-app.post("/api/vault/airdrop", auth, wrap((req) => airdrop(req.player)));
+// ── The Gold shop: buy Gold with SOL from your own wallet ─────────────
+app.get("/api/gold", auth, wrap((req) => shopView(req.player)));
+app.post("/api/gold/prepare", auth, wrap((req) => prepareGold(req.player, req.body?.gold)));
+app.post("/api/gold/submit", auth, wrap((req) => submitGold(req.player, req.body ?? {})));
+// Money deposited before the shop existed can only be withdrawn
+app.post("/api/legacy/withdraw", auth, wrap((req) => withdrawLegacy(req.player, req.body ?? {})));
+app.post("/api/gold/airdrop", auth, wrap((req) => airdrop(req.player)));
 
 // ── The Colosseum ─────────────────────────────────────────────────────
 app.get("/api/colosseum", auth, wrap((req) => colosseumView(req.player)));
@@ -211,31 +211,6 @@ app.get(
   }),
 );
 
-// ── Treasury: deposits, investing, yield → Might ──────────────────────
-app.get(
-  "/api/funds",
-  auth,
-  wrap(async (req) => {
-    const qs = await quotes();
-    return { ...fundsView(req.player, qs), quotes: qs, testMoney: true, network: NETWORK };
-  }),
-);
-app.get("/api/funds/quotes", auth, wrap(async () => ({ quotes: await quotes() })));
-app.post("/api/funds/buy", auth, wrap((req) => buy(req.player, req.body?.coin, req.body?.usdc, req.body?.requestId)));
-app.post("/api/funds/sell", auth, wrap((req) => sell(req.player, req.body?.coin, req.body?.qty, req.body?.requestId)));
-app.post("/api/funds/convert", auth, wrap((req) => convert(req.player, req.body?.usdc, req.body?.requestId)));
-app.post("/api/funds/withdraw", auth, wrap((req) => withdraw(req.player, req.body?.usdc, req.body?.requestId)));
-app.post(
-  "/api/funds/deposit",
-  auth,
-  wrap(async (req) => {
-    const t = await depositTarget();
-    if (!t) throw new GameError("Deposits aren't set up on this server yet (run npm run setup-solana).", 503);
-    const reference = newDepositReference(req.player);
-    const amount = Number(req.body?.usdc) > 0 ? Number(req.body.usdc) : null;
-    return { recipient: t.owner, account: t.account, mint: t.mint, reference, url: solanaPayUrl(t.owner, t.mint, amount, reference), linkedWallet: req.player.wallet?.address ?? null };
-  }),
-);
 app.post("/api/army/formation", auth, wrap((req) => (setFormation(req.player, req.body ?? {}), playerView(req.player))));
 // ── On-chain economy and public stats (from the QuickNode indexer) ──
 app.get("/api/economy", auth, wrap(() => ({ ...economyBoard(onchainState().mints), chain: queueStatus(), index: indexStatus() })));
@@ -248,9 +223,6 @@ app.get("/api/chain/program", wrap(() => ({ ...chainMode(), battles: arbiterMode
 app.get("/api/battles/pending/:id", auth, wrap((req) => pendingBattle(req.player, String(req.params.id))));
 app.get("/api/dossiers", auth, wrap((req) => dossierList(req.player)));
 app.post("/api/dossiers", auth, wrap((req) => readDossier(req.player, String(req.body?.target ?? ""))));
-app.post("/api/army/mastery", auth, wrap(() => {
-  throw new GameError("Mastery became abilities: spend Might on class abilities instead (your old Mastery Might was refunded).");
-}));
 app.post("/api/army/ability", auth, wrap((req) => (unlockAbility(req.player, String(req.body?.id)), playerView(req.player))));
 app.post("/api/army/loadout", auth, wrap((req) => (setLoadout(req.player, req.body?.abilities), playerView(req.player))));
 
@@ -354,19 +326,6 @@ app.post(
   }),
 );
 app.post(
-  "/api/dev/usdc",
-  devOnly,
-  auth,
-  wrap((req) => {
-    const usdc = Math.max(0, Math.min(100000, Number(req.body?.usdc) || 0));
-    if (usdc) devCredit(req.player, usdc);
-    if (req.body?.might !== undefined) req.player.might = Math.max(0, Math.min(1e7, Math.floor(Number(req.body.might) || 0)));
-    db.save();
-    return fundsView(req.player);
-  }),
-);
-app.get("/api/dev/deposits", devOnly, auth, wrap(async () => ({ unclaimed: db.data.deposits?.unclaimed ?? [], target: await depositTarget(), treasury: await treasuryBalance().catch(() => null) })));
-app.post(
   "/api/dev/boss-cooldowns",
   devOnly,
   auth,
@@ -378,7 +337,6 @@ app.post(
 );
 app.get("/api/dev/bounties", devOnly, auth, wrap(() => ({ bounties: devList(), now: Date.now() })));
 app.post("/api/dev/sol-price", devOnly, auth, wrap(async (req) => ({ price: await devSetPrice(req.body ?? {}) })));
-app.post("/api/dev/vault-tick", devOnly, auth, wrap(async (req) => (await accrueAll(), vaultView(req.player))));
 app.post("/api/dev/duel-bot", devOnly, auth, wrap((req) => ({ accepted: devBotAccept(req.player) })));
 app.post(
   "/api/dev/duel-settle/:id",
@@ -500,9 +458,8 @@ app.use("/api", (_req, res) => void res.status(404).json({ error: "not found" })
 process.on("unhandledRejection", (e) => console.error("unhandled rejection:", (e as Error)?.stack ?? e));
 process.on("uncaughtException", (e) => console.error("uncaught exception:", e?.stack ?? e));
 
-const refunded = refundMastery();
+migrateSave(db); // once: older saves move to Gold and Crystals
 startOnchain();
-if (refunded) console.log(`Mastery became abilities: refunded Might to ${refunded} player(s)`);
 app.listen(env.gamePort, () => {
   console.log(`Fortune Front on http://localhost:${env.gamePort}  network=${NETWORK} gemini=${env.geminiMode}`);
   void tick();
@@ -510,7 +467,6 @@ app.listen(env.gamePort, () => {
   setInterval(() => {
     void oddsTick(marketsForOdds); // record Gemini odds; the town crier announces big movers
     void colosseumTick(); // rival warlords answer challenges; settled markets pay the foresight half
-    void vaultTick(); // value every SOL vault at Gemini's price; growth above the high-water mark becomes Might
   }, 1500);
   resumeCompiling();
   console.log(`intel: ${env.intel ? "live sources (sample data when unreachable)" : "off, sample data only"}`);

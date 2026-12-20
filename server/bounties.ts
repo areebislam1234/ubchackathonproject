@@ -6,7 +6,11 @@ import { armyPower, simulate } from "../shared/battle.js";
 import { mulberry32, strSeed } from "../shared/rng.js";
 import {
   ATTACKS_PER_BOUNTY,
+  BATTLE_LOOT,
   BOT_NAMES,
+  GOLD,
+  betPool,
+  entryPot,
   autoFormation,
   formationArmy,
   DEFENSE_POINTS,
@@ -16,7 +20,6 @@ import {
   crystalsFor,
   guardianArmy,
   housingOf,
-  payoutFor,
   rewardsFor,
   sidePriceBps,
 } from "../shared/rules.js";
@@ -27,7 +30,7 @@ import { env } from "./config";
 import { db, feed, type BattleRecord, type Bounty, type Entry, type Player } from "./db";
 import * as chain from "./chain/onchain";
 import { runBattle, stamp, verifyAgainstChain, type Decision } from "./chain/arbiter";
-import { COMBAT_MS, GameError, addGold, award, boostsOf, exploredBytes, fieldFormation, newPlayer, relicFx, vigorOf } from "./players";
+import { COMBAT_MS, GameError, addCrystals, award, boostsOf, exploredBytes, fieldFormation, houseIncome, moveGold, newPlayer, relicFx, vigorOf } from "./players";
 
 export const world = generateWorld();
 /** Fixed boss lairs (same on every server and browser for this world seed). */
@@ -78,6 +81,31 @@ export function mapFor(p: Player) {
   });
 }
 
+// ── Gold: entry fees and bets ─────────────────────────────────────────
+/** Real players who paid to enter, best score first. Rival warlords never pay or win Gold. */
+const payersOf = (b: Bounty) => leaderboard(b).filter((r) => (b.entries[r.playerId].paid ?? 0) > 0);
+const potOf = (b: Bounty) => Object.values(b.entries).reduce((s, e) => s + (e.paid ?? 0), 0);
+const betsOf = (b: Bounty) => Object.values(b.predictions).filter((x) => !x.bot && x.stake > 0);
+const betsOpen = (b: Bounty) => b.status === "revealed" && now() < (b.betsCloseAt ?? 0);
+
+/** The Gold side of a bounty, for the client. Null for free (Common) bounties. */
+function goldView(b: Bounty, entrant: boolean) {
+  if (!TIERS[b.tier].entry) return null;
+  const total = b.pot?.total ?? potOf(b);
+  const players = payersOf(b).length;
+  const split = entryPot(total, Math.max(players, GOLD.minPlayers));
+  const side = (s: "yes" | "no") => betsOf(b).filter((x) => x.side === s).reduce((n, x) => n + x.stake, 0);
+  return {
+    pot: total,
+    players,
+    minPlayers: GOLD.minPlayers,
+    prizes: split.prizes,
+    cutBps: GOLD.cutBps,
+    refunded: b.pot?.refunded ?? false,
+    bets: entrant && b.results ? { yes: side("yes"), no: side("no"), closesAt: b.betsCloseAt ?? null, open: betsOpen(b), settled: b.bets ?? null } : null,
+  };
+}
+
 export function bountyFor(p: Player, id: string) {
   const b = db.data.bounties[id];
   if (!b) throw new GameError("No such bounty.", 404);
@@ -106,6 +134,7 @@ export function bountyFor(p: Player, id: string) {
     participants: lb.length,
     maxPlayers: t.maxPlayers,
     entryFee: t.entry,
+    gold: goldView(b, !!entry),
     minKeep: t.minKeep,
     attacksPerPlayer: ATTACKS_PER_BOUNTY,
     rewards: [1, 2, 3, 4].map((rank) => ({ rank, ...rewardsFor(b.tier, rank, b.featured) })),
@@ -312,9 +341,12 @@ export function enter(p: Player, id: string) {
   if (Object.keys(b.entries).length >= t.maxPlayers) throw new GameError("This bounty is full.");
   if (p.buildings.keep < t.minKeep) throw new GameError(`${t.name} bounties need a level ${t.minKeep} Keep.`);
   if (housingOf(p.army) <= 0) throw new GameError("Train some units first: you need an army to compete.");
-  if (p.gold < t.entry) throw new GameError(`Entry costs ${t.entry} gold.`);
-  p.gold -= t.entry;
-  b.entries[p.id] = snapshotEntry(p);
+  const entry = snapshotEntry(p);
+  if (t.entry) {
+    moveGold(p, -t.entry, "entry", { ref: b.id }); // throws when they can't afford it
+    entry.paid = t.entry;
+  }
+  b.entries[p.id] = entry;
   p.stats.bountiesEntered++;
   feed({ kind: "enter", text: `${p.name} entered ${b.id}`, bounty: b.id, player: p.id });
   db.save();
@@ -334,8 +366,6 @@ export function opponents(p: Player, id: string) {
     .map((e) => ({ id: e.playerId, name: e.name, bot: e.bot, score: e.score, power: armyPower(e.army, e.levels, e.towers), army: e.army, towers: e.towers }));
   return [{ id: "guardian", name: `${b.id} Guardian`, bot: true, guardian: true, score: null, power: armyPower(g.units, g.levels, g.towers), army: g.units, towers: g.towers }, ...list];
 }
-
-const LOOT = { common: 40, rare: 70, epic: 110 };
 
 function checkAttack(p: Player, b: Bounty | undefined): asserts b is Bounty {
   if (!b) throw new GameError("No such bounty.", 404);
@@ -375,8 +405,7 @@ function applyAttack(p: Player, b: Bounty, atk: Parameters<typeof fight>[1], opp
   p.lastCombatAt = now();
   // casualties come out of your army
   for (const [k, n] of Object.entries(rec.result.lost)) p.army[k] = Math.max(0, (p.army[k] ?? 0) - n);
-  const loot = Math.round((LOOT[b.tier] * rec.result.destruction) / 100) * (b.featured ? 1.5 : 1);
-  addGold(p, Math.round(loot));
+  const loot = addCrystals(p, Math.round((BATTLE_LOOT[b.tier] * rec.result.destruction) / 100) * (b.featured ? 1.5 : 1));
   p.stats.battles++;
   if (rec.result.winner === "attacker") {
     p.stats.wins++;
@@ -384,7 +413,7 @@ function applyAttack(p: Player, b: Bounty, atk: Parameters<typeof fight>[1], opp
     if (p.stats.wins >= 10) award(p, "warlord");
   }
   db.save();
-  return { battle: rec, loot: Math.round(loot), bounty: bountyFor(p, id) };
+  return { battle: rec, loot, bounty: bountyFor(p, id) };
 }
 
 /**
@@ -461,14 +490,27 @@ export function battle(id: string) {
 // ── Finishing a bounty ────────────────────────────────────────────────
 function finalize(b: Bounty) {
   const lb = leaderboard(b);
+  // Gold: the entry fees go to the top real players. With too few of them, or if none ever fought,
+  // everyone gets their fee back.
+  const payers = payersOf(b);
+  const total = potOf(b);
+  const paying = payers.length >= GOLD.minPlayers && payers.some((r) => r.attacks > 0);
+  const split = entryPot(total, payers.length);
+  if (TIERS[b.tier].entry) b.pot = { total, cut: paying ? split.cut : 0, refunded: !paying && total > 0 };
   const ranking = lb.map((r) => {
-    const rw = rewardsFor(b.tier, r.rank, b.featured);
-    return { playerId: r.playerId, name: r.name, bot: r.bot, score: r.score, rank: r.rank, ...rw };
+    const { crystals, trophies } = rewardsFor(b.tier, r.rank, b.featured);
+    const place = payers.findIndex((x) => x.playerId === r.playerId); // among real players
+    const gold = paying && place >= 0 ? (split.prizes[place] ?? 0) : 0;
+    const stakeCap = paying && place >= 0 && r.attacks > 0 ? rewardsFor(b.tier, place + 1, b.featured).stakeCap : 0;
+    return { playerId: r.playerId, name: r.name, bot: r.bot, score: r.score, rank: r.rank, gold, crystals, stakeCap, trophies };
   });
+  if (paying) houseIncome(split.cut, b.id);
   for (const r of ranking) {
     const p = db.data.players[r.playerId];
     if (!p || p.bot) continue;
-    addGold(p, r.gold);
+    if (paying) moveGold(p, r.gold, "prize", { ref: b.id });
+    else moveGold(p, b.entries[r.playerId].paid ?? 0, "refund", { ref: b.id });
+    addCrystals(p, r.crystals);
     p.trophies += r.trophies;
     p.history.push({ bounty: b.id, rank: r.rank, of: ranking.length, score: r.score, at: now() });
     if (r.rank === 1) {
@@ -482,6 +524,8 @@ function finalize(b: Bounty) {
     .digest("hex");
   b.results = { ranking, finalizedAt: now(), hash };
   b.status = "revealed";
+  const expiry = b.expiry ? Date.parse(b.expiry) : NaN;
+  b.betsCloseAt = Math.min(now() + env.betWindowSec * 1000, Number.isFinite(expiry) ? expiry : Infinity);
   b.revealQuote = b.quote ? { bidBps: b.quote.bidBps, askBps: b.quote.askBps } : undefined;
   const top = ranking[0];
   feed({ kind: "reveal", text: top ? `${b.id} is over: ${top.name} took 1st. Entrants can now open the sealed question.` : `${b.id} ended with no entrants.`, bounty: b.id });
@@ -501,33 +545,49 @@ export function predict(p: Player, id: string, side: string, confBps: number, st
   if (!(conf >= 5000 && conf <= 9900)) throw new GameError("Confidence must be between 50% and 99%.");
   const cap = b.results?.ranking.find((r) => r.playerId === p.id)?.stakeCap ?? 0;
   const s = Math.max(0, Math.floor(Number(stake) || 0));
-  if (s > cap) throw new GameError(cap ? `Your placement lets you stake up to ${cap} gold.` : "Only the top 3 can stake gold. You can still make a free call.");
-  if (s > p.gold) throw new GameError(`You only have ${p.gold} gold.`);
+  if (s > cap) throw new GameError(cap ? `Your placement lets you bet up to ${cap} Gold.` : TIERS[b.tier].entry ? "You need to have fought in this bounty, with other real players, to bet Gold. You can still make a free call." : "Common bounties are free: calls here earn Crystals, not Gold.");
+  if (s && !betsOpen(b)) throw new GameError("Gold bets have closed on this question. You can still make a free call.");
   const q = b.quote;
   if (!q || q.bidBps === null || q.askBps === null) throw new GameError("No price from Gemini right now. Try again in a moment.");
   const priceBps = sidePriceBps(side, q.bidBps, q.askBps);
-  p.gold -= s;
+  if (s) moveGold(p, -s, "bet", { ref: b.id }); // throws when they can't afford it
   b.predictions[p.id] = { playerId: p.id, name: p.name, bot: !!p.bot, side, confBps: conf, stake: s, priceBps, at: now() };
   p.stats.predictions++;
-  feed({ kind: "predict", text: `${p.name} made a call on ${b.id}${s ? ` and staked ${s} gold` : ""}`, bounty: b.id, player: p.id });
+  feed({ kind: "predict", text: `${p.name} made a call on ${b.id}${s ? ` and bet ${s} Gold` : ""}`, bounty: b.id, player: p.id });
   db.save();
   return bountyFor(p, id);
 }
 
+/** Pay out the Gold bets: winners share the pool, or everyone is refunded (see betPool). */
+function settleBets(b: Bounty, outcome: "yes" | "no" | "void") {
+  const bets = betsOf(b);
+  if (!bets.length) return;
+  const r = betPool(bets.map((x) => ({ id: x.playerId, side: x.side, stake: x.stake })), outcome);
+  b.bets = { pool: r.pool, cut: r.cut, refunded: r.refunded };
+  for (const x of bets) {
+    x.payout = (r.payouts as Record<string, number>)[x.playerId];
+    const p = db.data.players[x.playerId];
+    if (!p) continue;
+    moveGold(p, x.payout, r.refunded ? "refund" : "bet-won", { ref: b.id });
+    if (x.payout > x.stake) award(p, "first-profit");
+  }
+  houseIncome(r.cut, b.id);
+}
+
 function resolve(b: Bounty, outcome: "yes" | "no") {
+  if (b.status !== "revealed") return; // never settle twice
   b.outcome = outcome;
   b.status = "resolved";
   b.resolvedAt = now();
+  settleBets(b, outcome);
   for (const pr of Object.values(b.predictions)) {
     const p = db.data.players[pr.playerId];
     pr.correct = pr.side === outcome;
-    pr.payout = pr.correct ? payoutFor(pr.stake, pr.priceBps) : 0;
+    pr.payout ??= 0;
     pr.brier = Math.round(brier(pr.side, pr.confBps, outcome) * 10000) / 10000;
     pr.crystals = crystalsFor(pr.brier);
     if (!p || p.bot) continue;
-    addGold(p, pr.payout);
-    p.crystals += pr.crystals;
-    p.stats.crystalsEarned += pr.crystals;
+    pr.crystals = addCrystals(p, pr.crystals);
     if (pr.correct) {
       p.stats.correct++;
       award(p, "oracle");
@@ -551,12 +611,8 @@ function voidStale(b: Bounty) {
   b.outcome = "void";
   b.status = "resolved";
   b.resolvedAt = now();
-  for (const pr of Object.values(b.predictions)) {
-    pr.payout = pr.stake;
-    pr.crystals = 0;
-    const p = db.data.players[pr.playerId];
-    if (p && !p.bot && pr.stake) addGold(p, pr.stake);
-  }
+  settleBets(b, "void");
+  for (const pr of Object.values(b.predictions)) pr.crystals = 0;
   feed({ kind: "settle", text: `${b.id}'s market never settled on Gemini, so it was voided and stakes were refunded`, bounty: b.id });
   db.save();
 }
@@ -628,8 +684,7 @@ function botPredictions(b: Bounty) {
     const yes = rnd() < mid;
     const side = yes ? "yes" : "no";
     const confBps = 5500 + Math.floor(rnd() * 3500);
-    const stake = r.stakeCap ? Math.floor(r.stakeCap * (0.3 + rnd() * 0.6)) : 0;
-    b.predictions[r.playerId] = { playerId: r.playerId, name: r.name, bot: true, side, confBps, stake, priceBps: sidePriceBps(side, q.bidBps, q.askBps), at: now() };
+    b.predictions[r.playerId] = { playerId: r.playerId, name: r.name, bot: true, side, confBps, stake: 0, priceBps: sidePriceBps(side, q.bidBps, q.askBps), at: now() }; // free calls only
   }
 }
 
@@ -769,6 +824,7 @@ export function discover(p: Player, pos: { x: number; y: number } | null) {
 export function devEnd(id: string) {
   const b = db.data.bounties[id];
   if (!b) throw new GameError("No such bounty.", 404);
+  if (b.results) throw new GameError("That bounty has already ended.");
   if (b.status === "upcoming") b.startsAt = now();
   b.status = "active";
   b.endsAt = now();

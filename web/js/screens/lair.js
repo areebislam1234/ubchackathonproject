@@ -1,6 +1,6 @@
 // A boss lair: who lives here, how strong it is, and what it guards.
 import { armyPower } from "/shared/battle.js";
-import { BOSS_TIERS, DRILLS, INTEL_CATEGORIES, RELICS, UNITS, UNIT_KEYS } from "/shared/rules.js";
+import { BOSS_CRYSTALS, BOSS_CRYSTALS_DAILY, BOSS_TIERS, DRILLS, INTEL_CATEGORIES, RELICS, UNITS, UNIT_KEYS } from "/shared/rules.js";
 import { api } from "../api.js";
 import { sfx } from "../audio.js";
 import { icon, spriteUrl } from "../gfx.js";
@@ -67,7 +67,7 @@ function render(G) {
     <h3>Guards</h3>
     <p class="stats">${UNIT_KEYS.filter((k) => d.army.units[k]).map((k) => `${d.army.units[k]} ${UNITS[k].name}`).join(" · ")} · level ${d.army.levels.infantry}${d.army.towers ? ` · ${d.army.towers} tower${d.army.towers > 1 ? "s" : ""}` : ""}</p>
     <h3>Spoils</h3>
-    <p class="note">${icon("helmet", 1)} <b>${DRILLS.perTier[d.tier]} drill point${DRILLS.perTier[d.tier] > 1 ? "s" : ""}</b>: a minor army upgrade (+${DRILLS.perPoint * 100}% HP and damage per point for the unit you choose). You can earn ${DRILLS.dailyCap} a day; ${G.me.drills?.todayLeft ?? DRILLS.dailyCap} left today.${BOSS_TIERS[d.tier].loot.relic ? ` ${icon("crown", 1)} ${Math.round(BOSS_TIERS[d.tier].loot.relic * 100)}% chance of a relic.` : ""} ${icon(cat?.icon ?? "scroll", 1)} ${Math.round(BOSS_TIERS[d.tier].intel.chance * 100)}% chance of a <b>${esc(cat?.name ?? "")} intelligence report</b>. After every attempt it retreats for ${d.cooldownMin} minutes.</p>
+    <p class="note">${icon("crystal", 1)} <b>${BOSS_CRYSTALS[d.tier]} Crystals</b> (bosses give up to ${BOSS_CRYSTALS_DAILY} a day). ${icon("helmet", 1)} <b>${DRILLS.perTier[d.tier]} drill point${DRILLS.perTier[d.tier] > 1 ? "s" : ""}</b>: a minor army upgrade (+${DRILLS.perPoint * 100}% HP and damage per point for the unit you choose). You can earn ${DRILLS.dailyCap} a day; ${G.me.drills?.todayLeft ?? DRILLS.dailyCap} left today.${BOSS_TIERS[d.tier].loot.relic ? ` ${icon("crown", 1)} ${Math.round(BOSS_TIERS[d.tier].loot.relic * 100)}% chance of a relic.` : ""} ${icon(cat?.icon ?? "scroll", 1)} ${Math.round(BOSS_TIERS[d.tier].intel.chance * 100)}% chance of a <b>${esc(cat?.name ?? "")} intelligence report</b>. After every attempt it retreats for ${d.cooldownMin} minutes.</p>
     <div id="lair-plan"></div>
     <div class="row" id="lair-actions">${actionHtml(G, d, wait)}</div>
   `,
@@ -117,6 +117,7 @@ export function lootHtml(r) {
   if (!r.win) return `<p class="note">The boss drove you off. It retreats to its den for a while; train up and come back.</p>`;
   const l = r.loot ?? {};
   const parts = [];
+  if (l.crystals) parts.push([`${icon("crystal", 2)} <b>${l.crystals} Crystals</b>`, ""]);
   if (l.drillsLanded) parts.push([`${icon("helmet", 2)} <b>${l.drillsLanded} drill point${l.drillsLanded > 1 ? "s" : ""}</b>: assign them to a unit in the Army screen (R)${l.drillsLanded < l.drills ? ` · daily limit reached, ${l.drills - l.drillsLanded} didn't land` : ""}`, ""]);
   else if (l.drills) parts.push([`${icon("hourglass", 2)} You've earned today's ${DRILLS.dailyCap} drill points. Bosses still drop relics and intel; drills reset at midnight UTC.`, ""]);
   if (l.relic) parts.push([`${icon("crown", 2)} Relic: <b>${esc(RELICS[l.relic].name)}</b>. ${esc(RELICS[l.relic].desc)}`, "legendary"]);

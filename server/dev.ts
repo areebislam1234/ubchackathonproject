@@ -2,7 +2,7 @@
 import { BADGES, BUILDINGS, MATERIAL_KEYS, RELICS, START, UNIT_KEYS } from "../shared/rules.js";
 import { FOG_H, FOG_W } from "../shared/world.js";
 import { db, type Player } from "./db";
-import { GameError, award, drills, inventory } from "./players";
+import { GameError, award, drills, inventory, moveGold } from "./players";
 import { discover, world } from "./bounties";
 import { discoverLairs } from "./bosses";
 
@@ -14,7 +14,7 @@ const clamp = (v: unknown, lo: number, hi: number) => {
 
 /** Set any of: gold, crystals, trophies, buildings{}, army{}, unitLevels{}. */
 export function setPlayer(p: Player, body: any) {
-  if (body.gold !== undefined) p.gold = clamp(body.gold, 0, 10_000_000);
+  if (body.gold !== undefined) moveGold(p, clamp(body.gold, 0, 10_000_000) - p.gold, "dev");
   if (body.crystals !== undefined) p.crystals = clamp(body.crystals, 0, 10_000_000);
   if (body.trophies !== undefined) p.trophies = clamp(body.trophies, 0, 10_000_000);
   for (const [k, v] of Object.entries(body.buildings ?? {})) {
@@ -58,9 +58,8 @@ export function grantBadge(p: Player, badge: string) {
   award(p, badge);
 }
 
-/** Back to a brand-new warlord (keeps the account, wallet, fortress plot and badges). */
+/** Back to a brand-new warlord (keeps the account, wallet, Gold, fortress plot and badges). */
 export function resetProgress(p: Player) {
-  p.gold = START.gold;
   p.crystals = START.crystals;
   p.trophies = 0;
   p.buildings = { ...START.buildings };
@@ -72,6 +71,6 @@ export function resetProgress(p: Player) {
   delete p.inventory;
   delete p.intel;
   delete p.drills;
-  // funds and Might are left alone: they track real deposits held by the game
+  // Gold is left alone: it was paid for, or won from players who paid
   db.save();
 }

@@ -8,10 +8,9 @@ import { icon } from "../gfx.js";
 import { act, ago, esc, fmt, openSheet, toast } from "../ui.js";
 
 let tab = "gold";
-const usd = (micro) => `$${(micro / 1e6).toFixed(2)}`;
 
 /** Net flow per hour over the last day, as diverging bars around zero. */
-function flowChart(points, { label, money = false }) {
+function flowChart(points, { label }) {
   const W = 480;
   const H = 120;
   const max = Math.max(1, ...points.map((p) => Math.abs(p.v)));
@@ -21,7 +20,7 @@ function flowChart(points, { label, money = false }) {
     .map((p, i) => {
       const h = Math.round((Math.abs(p.v) / max) * (mid - 6));
       const y = p.v >= 0 ? mid - h : mid;
-      const tip = `${new Date(p.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: ${p.v >= 0 ? "+" : "−"}${money ? usd(Math.abs(p.v)) : fmt(Math.abs(p.v))}`;
+      const tip = `${new Date(p.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: ${p.v >= 0 ? "+" : "−"}${fmt(Math.abs(p.v))}`;
       return p.v ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${Math.max(1, h)}" class="${p.v >= 0 ? "in" : "out"}"><title>${esc(tip)}</title></rect>` : "";
     })
     .join("");
@@ -46,45 +45,29 @@ function holders(list) {
 function goldTab(g) {
   return `<div class="facts" style="grid-template-columns:repeat(3,1fr)">
       ${tile(fmt(g.supply), "Gold in existence", `Source: ${g.supplySource}`)}
-      ${tile(fmt(g.minted), "Minted (income)")}
-      ${tile(fmt(g.burned), "Burned (spending)")}
-      ${tile(fmt(g.spentOnUpgrades), "Spent on unit levels")}
-      ${tile(fmt(g.escrowed), "Held in stakes")}
-      ${tile(fmt(g.transactions), "Transactions")}
+      ${tile(fmt(g.minted), "Minted")}
+      ${tile(fmt(g.burned), "Burned")}
+      ${tile(fmt(g.sold), "Sold in the shop")}
+      ${tile(fmt(g.gameIncome), "Kept by the game (5%)")}
+      ${tile(fmt(g.escrowed), "Held in duel stakes")}
     </div>
     ${flowChart(g.history, { label: "Gold minted minus burned, per hour" })}
-    <p class="note">Gold is earned in play and spent on troops, unit levels and buildings. Income and spending are netted and settled on-chain every 30 seconds.</p>
+    <p class="note">Gold is bought with SOL, then only moves between players: the game never hands it out as a prize. Each player's net change is settled on-chain every 30 seconds, so entry fees and open bets leave the supply until they're paid out.</p>
     ${holders(g.holders)}
     <h3>Verify</h3>${sources(g.sources)}`;
 }
 
-function mightTab(m) {
+function crystalsTab(m) {
   return `<div class="facts" style="grid-template-columns:repeat(3,1fr)">
-      ${tile(fmt(m.supply), "Might in existence", `Source: ${m.supplySource}`)}
-      ${tile(fmt(m.mintedFromYield), "Minted from realized yield")}
-      ${tile(fmt(m.spentOnAbilities), "Spent on abilities")}
-      ${tile(fmt(m.escrowed), "Held in duel stakes")}
-      ${tile(fmt(m.rewardsPaid), "Paid to duel winners")}
-      ${tile(fmt(m.burnedInDuels), "Burned in duels (5%)")}
+      ${tile(fmt(m.supply), "Crystals in existence", `Source: ${m.supplySource}`)}
+      ${tile(fmt(m.minted), "Earned")}
+      ${tile(fmt(m.burned), "Spent")}
     </div>
-    ${flowChart(m.history, { label: "Might minted minus burned, per hour" })}
-    <p class="note">Might comes only from realized investment yield (1 USDC = 100 Might) and Colosseum winnings. It unlocks class abilities${m.migrated ? `; ${fmt(m.migrated)} was carried over from balances that existed before the program` : ""}.</p>
+    ${flowChart(m.history, { label: "Crystals earned minus spent, per hour" })}
+    <p class="note">Crystals are earned from bosses, battles, free bounties and good predictions, and pay for troops, unit levels, buildings and abilities. They're never sold. On-chain they live in the program's “Might” token, named before the remodel.</p>
     ${m.popularAbilities?.length ? `<h3>Most unlocked abilities</h3><p class="chips">${m.popularAbilities.map((a) => `<span class="chip" aria-pressed="false">${esc(a.ability)} ×${a.n}</span>`).join("")}</p>` : ""}
-    ${m.yieldRecords?.length ? `<h3>Yield converted</h3><table class="table"><tbody>${m.yieldRecords.map((y) => `<tr><td>${esc(y.player)}</td><td class="num">${usd(y.usdc)} → ${fmt(y.might)} Might</td><td>${y.url ? `<a href="${esc(y.url)}" target="_blank" rel="noopener">tx</a>` : `<span class="note">local</span>`}</td></tr>`).join("")}</tbody></table>` : ""}
     ${holders(m.holders)}
     <h3>Verify</h3>${sources(m.sources)}`;
-}
-
-function usdcTab(u) {
-  return `<div class="facts" style="grid-template-columns:repeat(3,1fr)">
-      ${tile(usd(u.deposited), `Deposited (${u.deposits})`)}
-      ${tile(usd(u.withdrawn), `Withdrawn (${u.withdrawals})`)}
-      ${tile(usd(u.realizedYield), "Realized yield")}
-      ${tile(usd(u.convertedToMight), "Converted into Might")}
-    </div>
-    ${flowChart(u.history, { label: "USDC deposited minus withdrawn, per hour", money: true })}
-    <p class="note">${esc(u.sourceNote)} <span class="testmoney">Devnet test USDC: no real money</span></p>
-    <h3>Verify</h3>${sources(u.sources)}`;
 }
 
 export async function openEconomy(G, which) {
@@ -101,13 +84,13 @@ export async function openEconomy(G, which) {
   const banner = live
     ? `<div class="coach">${icon("chart", 2)} <b>On-chain.</b> Read from the Fortune Front program through QuickNode (Streams, RPC backfill, WebSocket). ${fmt(d.finalized)} of ${fmt(d.events)} events finalized.</div>`
     : `<div class="coach warn">${icon("chart", 2)} <b>Not on-chain yet.</b> ${/not deployed/.test(d.chain.reason) ? "The Fortune Front program isn't deployed yet" : `The Fortune Front program can't be used right now (${esc(d.chain.reason)})`}, so these numbers come from the game's own records of the same events. They switch to on-chain data, with explorer links, once the program is live.</div>`;
-  const tabs = [["gold", "Gold"], ["might", "Might"], ["usdc", "USDC"]].map(([k, n]) => `<button class="chip" data-etab="${k}" aria-pressed="${tab === k}">${n}</button>`).join("");
+  const tabs = [["gold", "Gold"], ["crystals", "Crystals"]].map(([k, n]) => `<button class="chip" data-etab="${k}" aria-pressed="${tab === k}">${n}</button>`).join("");
   body.innerHTML = `
     <h2>Economic Board</h2>
     <p class="sub">Where the realm's money is: how much exists, where it came from, where it went.</p>
     ${banner}
     <div class="chips">${tabs}</div>
-    ${tab === "gold" ? goldTab(d.gold) : tab === "might" ? mightTab(d.might) : usdcTab(d.usdc)}
+    ${tab === "crystals" ? crystalsTab(d.crystals) : goldTab(d.gold)}
     <p class="note">Program ${esc(d.chain.program)} · ${d.chain.queued} action${d.chain.queued === 1 ? "" : "s"} waiting to send${d.chain.failed ? ` · ${d.chain.failed} failed` : ""}${d.index.backfilledAt ? ` · last backfill ${ago(d.index.backfilledAt)}` : ""}</p>`;
   for (const b of body.querySelectorAll("[data-etab]")) b.addEventListener("click", () => (sfx("click"), openEconomy(G, b.dataset.etab)));
   bindProfileLinks(G, body);
@@ -134,10 +117,10 @@ export function publicCard(s, { compact = false } = {}) {
       ${tile(fmt(s.battles), "Battles")}
       ${tile(`${s.wins}–${s.losses}`, "Won–lost")}
       ${tile(s.winRate === null ? "–" : `${s.winRate}%`, "Win rate")}
-      ${tile(usd(s.realizedYield), "Realized yield")}
+      ${tile(fmt(s.trophies), "Trophies")}
     </div>
     <p class="stats">${kinds.map(([k, n]) => `${n} ${s.byKind[k].wins}–${s.byKind[k].losses}`).join(" · ")}</p>
-    <p class="stats">${icon("coin", 1)} ${fmt(s.gold)} Gold · ${icon("bolt", 1)} ${fmt(s.might)} Might</p>
+    <p class="stats">${icon("coin", 1)} ${fmt(s.gold)} Gold · ${icon("crystal", 1)} ${fmt(s.crystals)} Crystals</p>
     ${levels ? `<p class="stats">Unit levels: ${levels}</p>` : ""}
     ${s.abilities.length ? `<p class="stats">Abilities: ${s.abilities.map(esc).join(", ")}</p>` : ""}
     ${

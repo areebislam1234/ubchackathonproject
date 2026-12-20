@@ -173,7 +173,7 @@ function series(points: { at: number; v: number }[], buckets = 24, spanMs = 24 *
   return out;
 }
 
-/** The Economic Board: Gold, Might and USDC, from indexed events (and QuickNode supply when on-chain). */
+/** The Economic Board: Gold and Crystals (held in the program's Might token), from indexed events (and QuickNode supply when on-chain). */
 export function economyBoard(mints?: { gold: string; might: string } | null) {
   const ev = events();
   const at = (e: IndexedEvent) => (e.blockTime ?? 0) * 1000;
@@ -186,17 +186,17 @@ export function economyBoard(mints?: { gold: string; might: string } | null) {
   const goldEsc = ev.filter((e) => e.name === "Escrowed" && isGold(e.data.mint, mints));
   const goldPaid = ev.filter((e) => e.name === "RewardPaid" && isGold(e.data.mint, mints));
   const goldMinted = sum(settles, (e) => Math.max(0, e.data.delta));
-  const goldBurned = sum(settles, (e) => Math.max(0, -e.data.delta)) + sum(upgrades, (e) => e.data.gold_spent);
+  const goldStakes = new Set(goldEsc.map((e) => e.data.stake));
+  const goldCuts = sum(ev.filter((e) => e.name === "Released" && goldStakes.has(e.data.stake)), (e) => e.data.burned); // the game's share of duels
+  const goldBurned = sum(settles, (e) => Math.max(0, -e.data.delta)) + sum(upgrades, (e) => e.data.gold_spent) + goldCuts;
   const goldSupplyLocal = goldMinted - goldBurned;
-  // Might
+  // Crystals (the Might token)
   const minted = ev.filter((e) => e.name === "MightMinted");
   const burned = ev.filter((e) => e.name === "MightBurned");
   const mightEsc = ev.filter((e) => e.name === "Escrowed" && !isGold(e.data.mint, mints));
   const mightPaid = ev.filter((e) => e.name === "RewardPaid" && !isGold(e.data.mint, mints));
   const released = ev.filter((e) => e.name === "Released");
-  const yields = ev.filter((e) => e.name === "YieldConverted");
   const abilities = ev.filter((e) => e.name === "AbilityUnlocked");
-  const mintedBy = (r: number) => sum(minted.filter((e) => e.data.reason === r), (e) => e.data.amount);
   const burnedBy = (r: number) => sum(burned.filter((e) => e.data.reason === r), (e) => e.data.amount);
   const mightSupplyLocal = sum(minted, (e) => e.data.amount) - sum(burned, (e) => e.data.amount);
   const escrowedNow = (isG: boolean) => {
@@ -224,13 +224,6 @@ export function economyBoard(mints?: { gold: string; might: string } | null) {
     return [...bal].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w, v]) => ({ name: walletOwner(w)?.name ?? `${w.slice(0, 4)}…${w.slice(-4)}`, playerId: walletOwner(w)?.id ?? null, balance: v }));
   };
 
-  // USDC: deposits and withdrawals are real devnet USDC transfers the QuickNode Stream confirmed
-  const ledgers = Object.values(db.data.players).flatMap((p) => (p.funds?.ledger ?? []).map((l) => ({ ...l, player: p.name })));
-  const deposits = ledgers.filter((l) => l.kind === "deposit");
-  const withdrawals = ledgers.filter((l) => l.kind === "withdraw" && l.status !== "failed");
-  const converts = ledgers.filter((l) => l.kind === "convert");
-  const sells = ledgers.filter((l) => l.kind === "sell");
-  const usdcSrc = (list: typeof ledgers) => list.filter((l) => l.signature).slice(-12).reverse().map((l) => ({ signature: l.signature!, status: l.status ?? "confirmed", url: explorerTx(l.signature!) }));
   const mightTxCount = minted.length + burned.length + mightEsc.length + mightPaid.length;
 
   return {
@@ -239,7 +232,8 @@ export function economyBoard(mints?: { gold: string; might: string } | null) {
       supplySource: supply?.gold != null ? "QuickNode getTokenSupply" : "indexed events",
       minted: goldMinted,
       burned: goldBurned,
-      spentOnUpgrades: sum(upgrades, (e) => e.data.gold_spent),
+      sold: db.data.house?.sold ?? 0,
+      gameIncome: db.data.house?.gold ?? 0,
       escrowed: escrowedNow(true),
       rewardsPaid: sum(goldPaid, (e) => e.data.amount),
       transactions: settles.length + upgrades.length + goldEsc.length + goldPaid.length,
@@ -247,18 +241,13 @@ export function economyBoard(mints?: { gold: string; might: string } | null) {
       history: series(settles.map((e) => ({ at: at(e), v: e.data.delta })).concat(upgrades.map((e) => ({ at: at(e), v: -e.data.gold_spent })))),
       sources: src([...settles, ...upgrades, ...goldEsc, ...goldPaid].sort((a, b) => at(a) - at(b))),
     },
-    might: {
+    crystals: {
       supply: supply?.might ?? mightSupplyLocal,
       supplySource: supply?.might != null ? "QuickNode getTokenSupply" : "indexed events",
       minted: sum(minted, (e) => e.data.amount),
-      mintedFromYield: mintedBy(0),
-      mintedFromDuels: mintedBy(1),
-      migrated: mintedBy(2),
       burned: sum(burned, (e) => e.data.amount),
       spentOnAbilities: burnedBy(0),
-      burnedInDuels: burnedBy(1),
-      escrowed: escrowedNow(false),
-      rewardsPaid: sum(mightPaid, (e) => e.data.amount),
+      spentOnUpgrades: burnedBy(2),
       abilitiesUnlocked: abilities.length,
       popularAbilities: Object.entries(abilities.reduce((m: Record<string, number>, e) => ((m[ABILITY_KEYS[e.data.ability]] = (m[ABILITY_KEYS[e.data.ability]] ?? 0) + 1), m), {}))
         .sort((a, b) => b[1] - a[1])
@@ -266,20 +255,8 @@ export function economyBoard(mints?: { gold: string; might: string } | null) {
         .map(([k, n]) => ({ ability: (ABILITIES as any)[k]?.name ?? k, n })),
       transactions: mightTxCount,
       holders: holders("might"),
-      yieldRecords: yields.slice(-10).reverse().map((e) => ({ player: walletOwner(e.data.wallet)?.name ?? "?", usdc: e.data.usdc, might: e.data.might, ...sourceOf(e) })),
       history: series(minted.map((e) => ({ at: at(e), v: e.data.amount })).concat(burned.map((e) => ({ at: at(e), v: -e.data.amount })))),
       sources: src([...minted, ...burned, ...mightEsc, ...mightPaid].sort((a, b) => at(a) - at(b))),
-    },
-    usdc: {
-      deposited: deposits.reduce((s, l) => s + l.usdc, 0),
-      withdrawn: withdrawals.reduce((s, l) => s - l.usdc, 0),
-      realizedYield: sells.reduce((s, l) => s + Math.max(0, l.realized ?? 0), 0),
-      convertedToMight: converts.reduce((s, l) => s - l.usdc, 0),
-      deposits: deposits.length,
-      withdrawals: withdrawals.length,
-      history: series(deposits.map((l) => ({ at: l.at, v: l.usdc })).concat(withdrawals.map((l) => ({ at: l.at, v: l.usdc })))),
-      sources: usdcSrc([...deposits, ...withdrawals].sort((a, b) => a.at - b.at)),
-      sourceNote: "Deposits and withdrawals are devnet USDC transfers confirmed through the QuickNode Stream.",
     },
     events: ev.length,
     local: ev.filter((e) => e.status === "local").length,
@@ -301,7 +278,6 @@ export function publicStats(p: Player) {
   const wins = rec.reduce((s, r) => s + r.wins, 0);
   const losses = rec.reduce((s, r) => s + r.losses, 0);
   const upgrades = ev.filter((e) => e.name === "UnitUpgraded" && e.data.wallet === w);
-  const yields = ev.filter((e) => e.name === "YieldConverted" && e.data.wallet === w);
   const unlocks = ev.filter((e) => e.name === "AbilityUnlocked" && e.data.wallet === w);
   const onchain = battles.some((b) => b.status !== "local");
   return {
@@ -316,8 +292,7 @@ export function publicStats(p: Player) {
     winRate: wins + losses ? Math.round((wins / (wins + losses)) * 100) : null,
     byKind: Object.fromEntries(kinds.map((k, i) => [k, rec[i]])),
     gold: Math.floor(p.gold),
-    might: p.might ?? 0,
-    realizedYield: yields.length ? yields[yields.length - 1].data.realized_total : (p.funds?.converted ?? 0),
+    crystals: p.crystals,
     unitLevels: Object.fromEntries(UNIT_KEYS.map((k) => [k, p.unitLevels[k] ?? 1])),
     abilities: unlocks.map((e) => (ABILITIES as any)[ABILITY_KEYS[e.data.ability]]?.name),
     progression: upgrades.slice(-8).reverse().map((e) => ({ unit: (UNITS as any)[UNIT_KEYS[e.data.unit]]?.name, level: e.data.level, drills: e.data.drills, ...sourceOf(e) })),

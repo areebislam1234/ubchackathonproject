@@ -1,5 +1,5 @@
 // The Bag: everything bosses have dropped. Materials, training manuals, upgrade scrolls and relics.
-import { MATERIALS, MATERIAL_GOLD_VALUE, MATERIAL_KEYS, MATERIAL_MAX_SHARE, INFO_RELIC, RELICS, UNITS, UNIT_KEYS } from "/shared/rules.js";
+import { MATERIALS, MATERIAL_VALUE, MATERIAL_KEYS, MATERIAL_MAX_SHARE, INFO_RELIC, RELICS, UNITS, UNIT_KEYS } from "/shared/rules.js";
 import { api } from "../api.js";
 import { sfx } from "../audio.js";
 import { icon, spriteUrl } from "../gfx.js";
@@ -57,7 +57,7 @@ export function openInventory(G) {
     <h2>Bag</h2>
     <p class="sub">Boss spoils. Bosses now drop drill points (minor army upgrades), relics and intelligence. Materials, manuals and scrolls you already earned still work.</p>
     <div class="coach">${icon("helmet", 2)} <b>${m.drills?.pool ?? 0}</b> drill point${(m.drills?.pool ?? 0) === 1 ? "" : "s"} to assign. Spend them on a unit in the Army screen (R).</div>
-    <h3>Materials <span class="note">${fmt(totalMats)} · each saves ${MATERIAL_GOLD_VALUE} gold on an upgrade (up to ${Math.round(MATERIAL_MAX_SHARE * 100)}%)</span></h3>
+    <h3>Materials <span class="note">${fmt(totalMats)} · each saves ${MATERIAL_VALUE} Crystals on an upgrade (up to ${Math.round(MATERIAL_MAX_SHARE * 100)}%)</span></h3>
     <div class="bag-grid">${mats}</div>
     <h3>Training manuals</h3>
     <div class="bag-grid">${manuals}</div>

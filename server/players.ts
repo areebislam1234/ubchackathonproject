@@ -15,7 +15,6 @@ import {
   formationArmy,
   validFormation,
   drillBonus,
-  masteryCost,
   MATERIAL_KEYS,
   START,
   UNITS,
@@ -31,7 +30,7 @@ import {
 } from "../shared/rules.js";
 import { FOG_H, FOG_W } from "../shared/world.js";
 import * as chain from "./chain/onchain";
-import { db, feed, type Drills, type Formation, type Inventory, type Player } from "./db";
+import { db, feed, type Drills, type Formation, type GoldEntry, type Inventory, type Player } from "./db";
 
 /** After attacking you count as "in combat" this long: no recalling home. */
 export const COMBAT_MS = 30_000;
@@ -256,19 +255,44 @@ export function vigorOf(p: Player) {
   return Object.keys(v).length ? v : undefined;
 }
 
-/** Add gold, clamped to vault capacity. Returns what actually landed. */
-export function addGold(p: Player, amount: number) {
-  const cap = vaultCap(p);
-  const before = p.gold;
-  p.gold = Math.max(0, Math.min(cap, p.gold + amount));
-  return p.gold - before;
+// ── Money ─────────────────────────────────────────────────────────────
+/** Add Crystals up to the Vault's capacity. Never lowers a balance. Returns what actually landed. */
+export function addCrystals(p: Player, amount: number) {
+  const n = Math.max(0, Math.min(Math.floor(amount), vaultCap(p) - p.crystals));
+  p.crystals += n;
+  p.stats.crystalsEarned += n;
+  return n;
 }
 
-export function spend(p: Player, cost: { gold?: number; crystals?: number }) {
-  if ((cost.gold ?? 0) > p.gold) throw new GameError(`You need ${cost.gold} gold (you have ${p.gold}).`);
-  if ((cost.crystals ?? 0) > p.crystals) throw new GameError(`You need ${cost.crystals} crystals (you have ${p.crystals}). Crystals come from well-calibrated predictions.`);
-  p.gold -= cost.gold ?? 0;
-  p.crystals -= cost.crystals ?? 0;
+export function spend(p: Player, crystals: number) {
+  if (crystals > p.crystals) throw new GameError(`You need ${crystals} Crystals (you have ${p.crystals}). Earn more from bosses, battles, free bounties and good predictions.`);
+  p.crystals -= crystals;
+}
+
+const GOLD_LEDGER_KEPT = 200;
+/** The only way Gold changes hands: whole units, never below zero, always written down. */
+export function moveGold(p: Player, amount: number, kind: GoldEntry["kind"], info: Omit<GoldEntry, "at" | "kind" | "gold"> = {}) {
+  if (!Number.isSafeInteger(amount)) throw new Error(`bad Gold amount: ${amount}`);
+  if (p.bot || !amount) return;
+  if (p.gold + amount < 0) throw new GameError(`You need ${-amount} Gold (you have ${p.gold}). Buy more with the Gold button (T).`);
+  p.gold += amount;
+  const log = (p.goldLedger ??= []);
+  log.push({ at: Date.now(), kind, gold: amount, ...info });
+  if (log.length > GOLD_LEDGER_KEPT) log.splice(0, log.length - GOLD_LEDGER_KEPT);
+}
+
+const house = () => (db.data.house ??= { gold: 0, ledger: [] });
+/** Count Gold sold in the shop. */
+export function houseSold(gold: number) {
+  house().sold = (house().sold ?? 0) + gold;
+}
+/** Record the game's cut of a pot. */
+export function houseIncome(gold: number, ref: string) {
+  if (gold <= 0) return;
+  const h = house();
+  h.gold += gold;
+  h.ledger.push({ at: Date.now(), gold, ref });
+  if (h.ledger.length > 1000) h.ledger.splice(0, h.ledger.length - 1000);
 }
 
 export function upgradeBuilding(p: Player, building: string, opts: { useMaterials?: boolean } = {}) {
@@ -277,12 +301,12 @@ export function upgradeBuilding(p: Player, building: string, opts: { useMaterial
   const lvl = p.buildings[building] ?? 1;
   if (lvl >= def.max) throw new GameError(`${def.name} is already at max level.`);
   if (building !== "keep" && lvl >= p.buildings.keep + 1) throw new GameError(`Raise your Keep first: buildings can be at most one level above it (Keep is level ${p.buildings.keep}).`);
-  const cost = { ...upgradeCost(building, lvl)! };
-  // Materials from boss loot knock gold off the price (never crystals, never the Keep rule).
+  let cost = upgradeCost(building, lvl)!.crystals;
+  // Materials from boss loot knock Crystals off the price (never off the Keep).
   let used = 0;
-  if (opts.useMaterials && cost.gold) {
-    const d = materialDiscount(cost.gold, materialCount(p));
-    cost.gold -= d.gold;
+  if (opts.useMaterials && building !== "keep") {
+    const d = materialDiscount(cost, materialCount(p));
+    cost -= d.crystals;
     used = d.materials;
   }
   spend(p, cost);
@@ -297,7 +321,7 @@ export function upgradeBuilding(p: Player, building: string, opts: { useMaterial
   if (building === "keep" && lvl + 1 >= 3) award(p, "stronghold");
   if (building === "keep") feed({ kind: "upgrade", text: `${p.name} raised their Keep to level ${lvl + 1}`, player: p.id });
   db.save();
-  return { building, level: lvl + 1, materialsUsed: used, goldPaid: cost.gold ?? 0 };
+  return { building, level: lvl + 1, materialsUsed: used, crystalsPaid: cost };
 }
 
 export function train(p: Player, unit: string, count: number) {
@@ -308,7 +332,7 @@ export function train(p: Player, unit: string, count: number) {
   const cap = armyCapacity(p.buildings.barracks);
   const used = housingOf(p.army);
   if (used + n * u.housing > cap) throw new GameError(`Not enough room: ${used}/${cap} housing used. Upgrade the Barracks for more.`);
-  spend(p, { gold: u.cost * n });
+  spend(p, u.cost * n);
   p.army[unit] = (p.army[unit] ?? 0) + n;
   db.save();
   return { unit, count: p.army[unit] };
@@ -336,10 +360,10 @@ export function upgradeUnit(p: Player, unit: string, opts: { use?: "manual" | "s
     if (!(inv.scrolls > 0)) throw new GameError("You have no upgrade scrolls.");
     inv.scrolls--;
   }
-  const goldCost = opts.use ? 0 : unitUpgradeCost(unit, lvl);
-  if (goldCost) spend(p, { gold: goldCost });
+  const cost = opts.use ? 0 : unitUpgradeCost(unit, lvl);
+  if (cost) spend(p, cost);
   p.unitLevels[unit] = lvl + 1;
-  chain.onUnitUpgrade(p, unit, lvl + 1, goldCost);
+  chain.onUnitUpgrade(p, unit, lvl + 1);
   db.save();
   return { unit, level: lvl + 1 };
 }
@@ -415,7 +439,7 @@ function baseFormation(p: Player, override: { formation?: unknown; preset?: unkn
   return autoFormation(p.army, preset ?? (saved && !saved.manual ? saved.preset : null) ?? fallback, order ?? (saved?.manual ? null : saved?.order) ?? null);
 }
 
-// ── Abilities (bought with Might) ─────────────────────────────────────
+// ── Abilities (bought with Crystals) ─────────────────────────────────────
 const abilityBook = (p: Player) => (p.abilities ??= { unlocked: [], loadout: [] });
 const pickable = (p: Player, k: string) => (ABILITIES as any)[k] && abilityBook(p).unlocked.includes(k);
 
@@ -433,22 +457,22 @@ function botLoadout(p: Player) {
   return BOT_LOADOUTS[preset ?? "shieldwall"] ?? [];
 }
 
-/** Unlock an ability with Might. Repeating an unlock is a no-op, so retries never charge twice. */
+/** Unlock an ability with Crystals. Repeating an unlock is a no-op, so retries never charge twice. */
 export function unlockAbility(p: Player, id: string) {
   const a = (ABILITIES as any)[id];
   if (!a) throw new GameError("Unknown ability.");
   const book = abilityBook(p);
-  if (book.unlocked.includes(id)) return { id, unlocked: book.unlocked, might: p.might ?? 0, already: true };
+  if (book.unlocked.includes(id)) return { id, unlocked: book.unlocked, crystals: p.crystals, already: true };
   const classOpen = unlockedUnits(p.buildings.barracks).some((u: string) => (UNIT_CLASS as any)[u] === a.cls);
   if (!classOpen) throw new GameError(`${a.name} needs a ${a.cls} unit. Upgrade your Barracks first.`);
-  if ((p.might ?? 0) < a.cost) throw new GameError(`${a.name} costs ${a.cost} Might (you have ${p.might ?? 0}). Convert realized yield in the Treasury.`);
-  chain.onAbilityUnlock(p, id, a.cost); // settles Might on-chain first, then burns the price
-  p.might = (p.might ?? 0) - a.cost;
+  if (p.crystals < a.cost) throw new GameError(`${a.name} costs ${a.cost} Crystals (you have ${p.crystals}).`);
+  chain.onAbilityUnlock(p, id, a.cost); // settles Crystals on-chain first, then burns the price
+  spend(p, a.cost);
   book.unlocked.push(id);
   if (book.loadout.length < MAX_LOADOUT) book.loadout.push(id);
   if (book.unlocked.length >= 5) award(p, "master-at-arms");
   db.save();
-  return { id, unlocked: book.unlocked, might: p.might };
+  return { id, unlocked: book.unlocked, crystals: p.crystals };
 }
 
 /** Choose which unlocked abilities to bring into battle (at most MAX_LOADOUT). */
@@ -461,25 +485,6 @@ export function setLoadout(p: Player, list: unknown) {
   chain.onLoadout(p, want);
   db.save();
   return abilityBook(p).loadout;
-}
-
-/**
- * Mastery (stat ranks bought with Might) became abilities. Refund every Might a player spent on
- * Mastery, once, and clear the ranks. Safe to run at every start.
- */
-export function refundMastery() {
-  let n = 0;
-  for (const p of Object.values(db.data.players)) {
-    const ranks = p.mastery;
-    if (!ranks || !Object.keys(ranks).length) continue;
-    let spent = 0;
-    for (const r of Object.values(ranks)) for (let i = 1; i <= r; i++) spent += masteryCost(i);
-    p.might = (p.might ?? 0) + spent;
-    delete p.mastery;
-    n++;
-  }
-  if (n) db.save();
-  return n;
 }
 
 /** Save a formation: a preset (re-applied as the army changes) or a hand-placed one. */
@@ -535,8 +540,6 @@ export function playerView(p: Player) {
       const unplaced = Object.fromEntries(UNIT_KEYS.map((k) => [k, Math.max(0, (p.army[k] ?? 0) - (placed[k] ?? 0))]).filter(([, n]) => (n as number) > 0));
       return { ...f, manual: !!p.formation?.manual, unplaced };
     })(),
-    might: p.might ?? 0,
-    usdc: p.funds?.cash ?? 0, // micro-USDC
     abilities: { unlocked: p.abilities?.unlocked ?? [], loadout: loadoutOf(p), max: MAX_LOADOUT },
     drills: (() => {
       const d = drills(p);
@@ -547,7 +550,7 @@ export function playerView(p: Player) {
       housing: housingOf(p.army),
       vaultCap: vaultCap(p),
       materials: mats,
-      materialDiscount: Object.fromEntries(Object.entries(nextCosts).map(([b, c]) => [b, c?.gold ? materialDiscount(c.gold, mats) : null])),
+      materialDiscount: Object.fromEntries(Object.entries(nextCosts).map(([b, c]) => [b, c && b !== "keep" ? materialDiscount(c.crystals, mats) : null])),
       unlocked: unlockedUnits(p.buildings.barracks),
       nextCosts,
       unitUpgradeCosts: Object.fromEntries(UNIT_KEYS.map((k) => [k, unitUpgradeCost(k, p.unitLevels[k] ?? 1)])),

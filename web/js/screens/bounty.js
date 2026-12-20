@@ -1,6 +1,6 @@
 // Bounty details → enter → battle prep → (after the battles) the sealed question and your call.
 import { armyPower } from "/shared/battle.js";
-import { UNITS, UNIT_KEYS, payoutFor, sidePriceBps } from "/shared/rules.js";
+import { UNITS, UNIT_KEYS, betEstimate, sidePriceBps } from "/shared/rules.js";
 import { api } from "../api.js";
 import { sfx } from "../audio.js";
 import { icon, spriteUrl } from "../gfx.js";
@@ -28,7 +28,7 @@ export async function refreshBountySheet(G) {
   if (document.activeElement?.closest?.("#sheet") && document.activeElement.tagName === "INPUT") return;
   try {
     const d = await api(`/api/bounties/${cur.id}`);
-    const sig = JSON.stringify([d.status, d.leaderboard, d.you, d.results?.seal, d.prediction, d.outcome, d.crowd?.count]);
+    const sig = JSON.stringify([d.status, d.leaderboard, d.you, d.results?.seal, d.prediction, d.outcome, d.crowd?.count, d.gold]);
     cur.data = d;
     if (sig !== cur.sig) render(G);
     else updateTimers(G);
@@ -45,33 +45,32 @@ function timing(G, d) {
 function updateTimers(G) {
   const el = document.getElementById("b-time");
   if (el && cur?.data) el.textContent = timing(G, cur.data).value;
+  const bets = document.getElementById("b-bets");
+  const closesAt = cur?.data?.gold?.bets?.closesAt;
+  if (bets && closesAt) bets.textContent = timeLeft(closesAt - G.now());
 }
 
 function render(G) {
   const d = cur.data;
-  cur.sig = JSON.stringify([d.status, d.leaderboard, d.you, d.results?.seal, d.prediction, d.outcome, d.crowd?.count]);
+  cur.sig = JSON.stringify([d.status, d.leaderboard, d.you, d.results?.seal, d.prediction, d.outcome, d.crowd?.count, d.gold]);
   if (cur.view === "prep") return renderPrep(G);
   const t = timing(G, d);
   const you = d.you;
   const body = openSheet(
     "bounty",
     `
-    <div class="row" style="gap:8px;margin-bottom:6px"><span class="tag ${d.tier}">${esc(d.tierName)}</span>${d.featured ? '<span class="tag featured">Featured · 1.5× rewards</span>' : ""}<span class="tag status-${d.status}">${STATUS[d.status]}</span></div>
+    <div class="row" style="gap:8px;margin-bottom:6px"><span class="tag ${d.tier}">${esc(d.tierName)}</span>${d.featured ? '<span class="tag featured">Featured · 1.5× ${d.entryFee ? "bet limits" : "rewards"}</span>' : ""}<span class="tag status-${d.status}">${STATUS[d.status]}</span></div>
     <h2>Bounty ${esc(d.id)}</h2>
     <p class="sub">${esc(d.realmName)} · ${d.wildcard ? "a wildcard: Gemini had no market of this realm's kind, so this one can be about anything." : `a sealed ${esc(d.category.toLowerCase())} market from Gemini waits in this camp.`}</p>
     <div class="facts">
       <div class="fact"><b>${d.participants}/${d.maxPlayers}</b><span>Warlords</span></div>
       <div class="fact"><b id="b-time">${t.value}</b><span>${t.label}</span></div>
-      <div class="fact"><b>${icon("coin", 2)} ${d.entryFee}</b><span>Entry${d.minKeep > 1 ? ` · Keep Lv ${d.minKeep}+` : ""}</span></div>
+      <div class="fact"><b>${d.entryFee ? `${icon("coin", 2)} ${d.entryFee}` : "Free"}</b><span>Entry${d.minKeep > 1 ? ` · Keep Lv ${d.minKeep}+` : ""}</span></div>
       <div class="fact"><b>${d.attacksPerPlayer}</b><span>Attacks each</span></div>
     </div>
     ${questionBlock(G, d)}
     ${actionBlock(G, d)}
-    <h3>Spoils by placement</h3>
-    <table class="board"><thead><tr><th>Place</th><th class="num">Gold</th><th class="num">Stake allowance</th><th class="num">Trophies</th></tr></thead><tbody>
-      ${d.rewards.map((r) => `<tr><td>${["1st", "2nd", "3rd", "4th +"][r.rank - 1]}</td><td class="num">${fmt(r.gold)}</td><td class="num">${r.stakeCap ? fmt(r.stakeCap) : "free call only"}</td><td class="num">${r.trophies}</td></tr>`).join("")}
-    </tbody></table>
-    <p class="note">The top three win the right to stake gold on the hidden question. Everyone who fought can still make a free call, and good calls earn Crystals either way.</p>
+    ${spoils(d)}
     <h3>Leaderboard</h3>
     ${board(d)}
     ${sealLine(G, d)}
@@ -79,6 +78,27 @@ function render(G) {
   `,
   );
   wire(G, body, d);
+}
+
+function spoils(d) {
+  const place = (r) => ["1st", "2nd", "3rd", "4th +"][r.rank - 1];
+  if (!d.gold)
+    return `<h3>Spoils by placement</h3>
+    <table class="board"><thead><tr><th>Place</th><th class="num">Crystals</th><th class="num">Trophies</th></tr></thead><tbody>
+      ${d.rewards.map((r) => `<tr><td>${place(r)}</td><td class="num">${fmt(r.crystals)}</td><td class="num">${r.trophies}</td></tr>`).join("")}
+    </tbody></table>
+    <p class="note">Free to enter. Everyone who fought can call the hidden question, and good calls earn more Crystals.</p>`;
+  const g = d.gold;
+  const over = d.status === "revealed" || d.status === "resolved";
+  const pot = g.refunded
+    ? `Not enough real players fought, so every entry fee was refunded.`
+    : `The pot is <b>${fmt(g.pot)} Gold</b> from ${g.players} player${g.players === 1 ? "" : "s"}. The game keeps ${g.cutBps / 100}%.${g.players < g.minPlayers && !over ? ` It needs ${g.minPlayers} real players, or everyone is refunded.` : ""}`;
+  return `<h3>Spoils by placement</h3>
+    <p class="note">${pot}</p>
+    <table class="board"><thead><tr><th>Place</th><th class="num">${over ? "Gold" : "Gold so far"}</th><th class="num">Most you can bet</th><th class="num">Trophies</th></tr></thead><tbody>
+      ${d.rewards.map((r) => `<tr><td>${place(r)}</td><td class="num">${fmt(g.refunded ? 0 : (g.prizes[r.rank - 1] ?? 0))}</td><td class="num">${fmt(g.refunded ? 0 : r.stakeCap)}</td><td class="num">${r.trophies}</td></tr>`).join("")}
+    </tbody></table>
+    <p class="note">Gold places count real players only: rival warlords fight, but never pay in or win Gold. Everyone who fought can bet on the hidden question, or make a free call for Crystals.</p>`;
 }
 
 function questionBlock(G, d) {
@@ -98,8 +118,8 @@ function actionBlock(G, d) {
       const full = d.participants >= d.maxPlayers;
       const keepLow = (G.me.buildings.keep ?? 1) < d.minKeep;
       const poor = G.me.gold < d.entryFee;
-      const why = full ? "This bounty is full." : keepLow ? `Needs a level ${d.minKeep} Keep.` : poor ? `You need ${d.entryFee} gold.` : "";
-      return `<div class="row"><button class="btn btn-go btn-big" id="b-enter" ${why ? "disabled" : ""}>Enter for ${d.entryFee} gold</button><span class="note">${why || "Your current army becomes your defense. Rivals can attack it."}</span></div>`;
+      const why = full ? "This bounty is full." : keepLow ? `Needs a level ${d.minKeep} Keep.` : poor ? `You need ${d.entryFee} Gold. Buy some with the Gold button (T).` : "";
+      return `<div class="row"><button class="btn btn-go btn-big" id="b-enter" ${why ? "disabled" : ""}>${d.entryFee ? `Enter for ${d.entryFee} Gold` : "Enter free"}</button><span class="note">${why || "Your current army becomes your defense. Rivals can attack it."}</span></div>`;
     }
     return "";
   }
@@ -114,11 +134,11 @@ function actionBlock(G, d) {
 function board(d) {
   const rows = (d.results?.ranking ?? d.leaderboard).slice(0, 12);
   if (!rows.length) return `<p class="note">No one has entered yet. Be the first.</p>`;
-  return `<table class="board"><thead><tr><th>#</th><th>Warlord</th><th class="num">Score</th>${d.results ? '<th class="num">Gold</th>' : '<th class="num">Attacks</th>'}</tr></thead><tbody>
+  return `<table class="board"><thead><tr><th>#</th><th>Warlord</th><th class="num">Score</th>${d.results ? `<th class="num">${d.gold ? "Gold" : "Crystals"}</th>` : '<th class="num">Attacks</th>'}</tr></thead><tbody>
     ${rows
       .map(
         (r) =>
-          `<tr class="${r.playerId && d.you.entered && r.name === (d.results?.you?.name ?? "") ? "me" : ""}"><td>${r.rank}</td><td>${esc(r.name)} ${r.bot ? '<span class="bot-tag">rival</span>' : ""}</td><td class="num">${fmt(r.score)}</td><td class="num">${d.results ? fmt(r.gold) : `${r.attacks}/3`}</td></tr>`,
+          `<tr class="${r.playerId && d.you.entered && r.name === (d.results?.you?.name ?? "") ? "me" : ""}"><td>${r.rank}</td><td>${esc(r.name)} ${r.bot ? '<span class="bot-tag">rival</span>' : ""}</td><td class="num">${fmt(r.score)}</td><td class="num">${d.results ? fmt(d.gold ? r.gold : (r.crystals ?? 0)) : `${r.attacks}/3`}</td></tr>`,
       )
       .join("")}
   </tbody></table>`;
@@ -154,7 +174,7 @@ function predictionBlock(G, d) {
   const yesPrice = q.askBps;
   const noPrice = q.bidBps != null ? 10000 - q.bidBps : null;
   const myRank = d.results?.you;
-  const cap = Math.min(myRank?.stakeCap ?? 0, G.me.gold);
+  const cap = d.gold?.bets?.open ? Math.min(myRank?.stakeCap ?? 0, G.me.gold) : 0;
   const head = `
     <div class="question">${esc(d.question)}<small>${esc(d.eventTitle)}${d.expiry ? ` · resolves by ${new Date(d.expiry).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""} · <span style="font-family:monospace">${esc(d.market)}</span></small></div>
     <div class="row spread"><b style="font:400 22px var(--display)">Market-implied odds · Gemini</b><span class="note">${d.status === "resolved" ? "Settled" : "Live"} · YES ${cents(yesPrice)} to buy · NO ${cents(noPrice)} to buy</span></div>
@@ -163,31 +183,36 @@ function predictionBlock(G, d) {
     <details class="odds-more" ${oddsOpen ? "open" : ""}><summary>How the odds moved ${icon("chart", 1)}</summary><div id="b-odds-chart" data-market="${esc(d.market)}">${chartCache.get(d.market)?.html ?? '<p class="note">Loading…</p>'}</div></details>`;
   const crowd = d.crowd?.count
     ? `<h3>Warlords' calls</h3><p class="note">${d.crowd.yes} called YES · ${d.crowd.no} called NO</p><table class="board"><tbody>${d.crowd.recent
-        .map((c) => `<tr><td>${esc(c.name)}</td><td>${c.side.toUpperCase()}</td><td class="num">${pct(c.confBps)} sure</td><td class="num">${c.stake ? `${fmt(c.stake)} gold` : "free call"}</td></tr>`)
+        .map((c) => `<tr><td>${esc(c.name)}</td><td>${c.side.toUpperCase()}</td><td class="num">${pct(c.confBps)} sure</td><td class="num">${c.stake ? `${fmt(c.stake)} Gold` : "free call"}</td></tr>`)
         .join("")}</tbody></table>`
+    : "";
+  const bets = d.gold?.bets;
+  const pool = bets
+    ? `<p class="note">${icon("coin", 1)} Gold bet so far: <b>${fmt(bets.yes)}</b> on YES, <b>${fmt(bets.no)}</b> on NO. ${bets.open ? `Bets close in <b id="b-bets">${timeLeft(bets.closesAt - G.now())}</b>.` : "Bets are closed."}</p>`
     : "";
   if (d.outcome === "void") {
     const p = d.prediction;
-    return `${head}<p class="note">This market never settled on Gemini, so it was voided.${p?.stake ? ` Your stake of ${fmt(p.stake)} gold was refunded.` : ""}</p>${crowd}`;
+    return `${head}<p class="note">This market never settled on Gemini, so it was voided.${p?.stake ? ` Your bet of ${fmt(p.stake)} Gold was refunded.` : ""}</p>${crowd}`;
   }
   if (d.prediction) {
     const p = d.prediction;
     const settled = d.status === "resolved";
-    return `${head}
-      <div class="coach">Your call: <b>${p.side.toUpperCase()}</b>, ${pct(p.confBps)} sure, ${p.stake ? `${fmt(p.stake)} gold at ${cents(p.priceBps)}` : "free call"}.
+    return `${head}${pool}
+      <div class="coach">Your call: <b>${p.side.toUpperCase()}</b>, ${pct(p.confBps)} sure, ${p.stake ? `${fmt(p.stake)} Gold` : "free call"}.
       ${
         settled
-          ? `<br>Gemini settled <b>${d.outcome?.toUpperCase()}</b>. ${p.correct ? `<span class="ok-text">You were right</span>` : `<span class="bad-text">Not this time</span>`}${p.stake ? ` · payout ${fmt(p.payout)} gold` : ""} · calibration ${(1 - p.brier).toFixed(2)} · <b>+${p.crystals} Crystals</b>${p.crystals ? "" : " (overconfident calls earn none)"}`
-          : `<br>Waiting for Gemini to settle this market. If you're right you'll get <b>${p.stake ? fmt(payoutFor(p.stake, p.priceBps)) : 0} gold</b>, and Crystals for how well-calibrated you were.`
+          ? `<br>Gemini settled <b>${d.outcome?.toUpperCase()}</b>. ${p.correct ? `<span class="ok-text">You were right</span>` : `<span class="bad-text">Not this time</span>`}${p.stake ? ` · ${bets?.settled?.refunded ? "everyone picked the same side, so your bet was refunded" : `you get ${fmt(p.payout)} Gold`}` : ""} · calibration ${(1 - p.brier).toFixed(2)} · <b>+${p.crystals} Crystals</b>${p.crystals ? "" : " (overconfident calls earn none)"}`
+          : `<br>Waiting for Gemini to settle this market. ${p.stake ? `If you're right you'd get about <b>${fmt(betEstimate(p.side, p.stake, bets.yes - (p.side === "yes" ? p.stake : 0), bets.no - (p.side === "no" ? p.stake : 0)))} Gold</b> with the bets so far. ` : ""}You also earn Crystals for how well-calibrated you were.`
       }</div>${crowd}`;
   }
   if (d.status === "resolved") return `${head}<p class="note">This market settled ${esc(d.outcome?.toUpperCase())} before you made a call.</p>${crowd}`;
   return `${head}
     <h3>Make your call</h3>
-    <p class="note">${myRank ? `You placed <b>#${myRank.rank}</b>. ${myRank.stakeCap ? `You've earned the right to stake up to <b>${fmt(myRank.stakeCap)} gold</b>.` : "Only the top 3 can stake. You can still make a free call for Crystals."}` : ""}</p>
+    <p class="note">${myRank ? `You placed <b>#${myRank.rank}</b>. ${!myRank.stakeCap ? "Your call here is free and earns Crystals." : bets?.open ? `You can bet up to <b>${fmt(myRank.stakeCap)} Gold</b>.` : "Gold bets have closed, but you can still make a free call for Crystals."}` : ""}</p>
+    ${pool}
     <div class="side-pick"><button class="btn btn-go" data-side="yes" aria-pressed="true">YES · ${cents(yesPrice)}</button><button class="btn btn-fight" data-side="no" aria-pressed="false">NO · ${cents(noPrice)}</button></div>
     <div class="slider-row"><label for="p-conf">How sure are you?</label><input id="p-conf" type="range" min="50" max="99" value="65" /><output id="p-conf-out">65%</output></div>
-    ${cap > 0 ? `<div class="slider-row"><label for="p-stake">Stake (gold)</label><input id="p-stake" type="range" min="0" max="${cap}" step="5" value="${Math.min(cap, Math.round(cap / 2 / 5) * 5)}" /><output id="p-stake-out"></output></div>` : ""}
+    ${cap > 0 ? `<div class="slider-row"><label for="p-stake">Bet (Gold)</label><input id="p-stake" type="range" min="0" max="${cap}" step="1" value="0" /><output id="p-stake-out"></output></div>` : ""}
     <div class="coach" id="p-coach"></div>
     <button class="btn btn-gold btn-big" id="p-go">Lock in my call</button>
     ${crowd}`;
@@ -198,11 +223,17 @@ function coachText(G, d, side, conf, stake) {
   if (q.bidBps == null || q.askBps == null) return "Waiting for a price from Gemini…";
   const price = sidePriceBps(side, q.bidBps, q.askBps);
   const edge = conf * 100 - price;
-  const lines = [`You're buying <b>${side.toUpperCase()}</b> at <b>${cents(price)}</b>. The market prices it at about ${pct(price)}; you say <b>${conf}%</b>.`];
-  if (stake > 0) lines.push(`If you're right, ${fmt(stake)} gold comes back as <b>${fmt(payoutFor(stake, price))} gold</b>. If not, you lose the ${fmt(stake)}.`);
-  if (edge <= 0) lines.push(`<span style="color:#ff9a8a">No edge: at ${conf}% you think it's worth less than its price. Consider the other side, or make this a free call.</span>`);
-  else if (edge < 300) lines.push(`A thin edge of ${Math.round(edge / 100)} points. Size small.`);
-  else lines.push(`An edge of ${Math.round(edge / 100)} points.`);
+  const lines = [`Gemini's market puts <b>${side.toUpperCase()}</b> at about <b>${pct(price)}</b>; you say <b>${conf}%</b>.`];
+  if (stake > 0) {
+    const { yes, no } = d.gold.bets;
+    const other = side === "yes" ? no : yes;
+    lines.push(
+      other
+        ? `With the bets so far, being right pays about <b>${fmt(betEstimate(side, stake, yes, no))} Gold</b>; being wrong loses your ${fmt(stake)}. The amount changes as others bet.`
+        : `No one has bet on ${side === "yes" ? "NO" : "YES"} yet. If nobody does, every bet is refunded.`,
+    );
+  }
+  if (edge <= 0) lines.push("You rate this side lower than the market does. Consider the other side.");
   if (conf >= 95) lines.push("95%+ is near-certain. Crystals punish overconfidence, so be honest.");
   return lines.join(" ");
 }
@@ -274,7 +305,7 @@ function wire(G, body, d) {
       body.querySelector("#p-conf-out").textContent = `${conf.value}%`;
       if (stake) body.querySelector("#p-stake-out").textContent = stake.value;
       body.querySelector("#p-coach").innerHTML = coachText(G, d, side, Number(conf.value), Number(stake?.value ?? 0));
-      go.textContent = Number(stake?.value ?? 0) > 0 ? `Lock in: ${side.toUpperCase()} for ${stake.value} gold` : `Lock in a free ${side.toUpperCase()} call`;
+      go.textContent = Number(stake?.value ?? 0) > 0 ? `Lock in: ${side.toUpperCase()} for ${stake.value} Gold` : `Lock in a free ${side.toUpperCase()} call`;
     };
     for (const b of body.querySelectorAll("[data-side]"))
       b.addEventListener("click", () => {
